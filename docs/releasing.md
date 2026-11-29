@@ -321,3 +321,15 @@ inside each packaged verifier. This validates research before/after the current
 schema initialization, not an old binary's OS installer upgrade or downgrade.
 Keep those physical/installed gates separate and never relabel a draft as a
 published maintenance baseline.
+
+
+## Deliver an in-app testing update
+
+Dispatch Release on develop/0.5, select the platforms, and enable publish_preview
+to make the validated installers public as a GitHub prerelease. Leaving it
+unchecked builds downloadable Actions artifacts only. The run number embedded in
+the installer identifies its position on the testing channel. The public tag
+uses preview-0.5.0.dev followed by that number. A plain release of the same base
+version takes precedence. A tester installs a numbered build once and can then
+check in the version dialog or wait for the announcement. Download verification
+and the restart prompt use the normal installer flow. Source checkouts use Git.

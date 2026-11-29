@@ -230,3 +230,36 @@ def test_the_build_names_match_what_the_release_workflow_uploads():
     assert "if-no-files-found: error" in fixture
     assert "build/frozen-acceptance/recipient/workspace/app-fault.log" in workflow
     assert "path: build/frozen-acceptance/recipient/workspace/" not in workflow
+
+
+def test_numbered_installer_updates_only_with_a_verified_platform_asset(conn, monkeypatch):
+    monkeypatch.setattr(runtime, "FROZEN", True)
+    actual_asset = updates.asset_for
+    monkeypatch.setattr(updates, "asset_for", lambda r: actual_asset(r, "darwin", machine="arm64"))
+    def preview(number, name="Paperfact-macos-arm64.dmg"):
+        row = _release(f"preview-0.5.0.dev{number}", assets=[name], prerelease=True)
+        row["assets"][0]["digest"] = "sha256:" + "a" * 64
+        return row
+    rows = [preview(10), preview(12, "Paperfact-windows-x64-setup.exe"), preview(9)]
+    missing_digest = preview(11)
+    del missing_digest["assets"][0]["digest"]
+    rows.append(missing_digest)
+    def check(version, channel="beta"):
+        return updates.check(conn, version, lambda: rows, channel=channel, force=True)
+    assert check("0.5.0.dev9").version == "0.5.0.dev10"
+    assert check("0.5.0.dev10") is None
+    assert check("0.5.0.dev9", "stable") is None
+    assert check("0.4.4") is None
+    rows.append(_release("v0.5.0"))
+    assert check("0.5.0.dev10").version == "0.5.0"
+
+
+def test_preview_number_is_read_from_the_installed_bundle(tmp_path, monkeypatch):
+    from paper_daily import build_identity
+
+    monkeypatch.setattr(build_identity, "__version__", "0.5.0.dev")
+    info = tmp_path / "build-info.json"
+    info.write_text('{"preview_build":123}', encoding="utf-8")
+    assert build_identity.identity(root=tmp_path, frozen=True)["version"] == "0.5.0.dev123"
+    info.write_text('{"preview_build":true}', encoding="utf-8")
+    assert build_identity.identity(root=tmp_path, frozen=True)["version"] == "0.5.0.dev"

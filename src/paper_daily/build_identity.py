@@ -23,12 +23,16 @@ def identity(*, root=None, frozen=None):
     frozen = runtime.FROZEN if frozen is None else frozen
     commit, dirty = None, None
     development_line = None
+    version = __version__
     try:
         if frozen:
             path = root / "build-info.json"
             if path.stat().st_size <= 128 * 1024:
                 data = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(data, dict):
+                    sequence = data.get("preview_build")
+                    if version.endswith(".dev") and type(sequence) is int and 0 < sequence < 10**13:
+                        version += str(sequence)
                     commit = _commit(data.get("commit"))
                     dirty = data.get("dirty") if type(data.get("dirty")) is bool else None
         else:
@@ -68,7 +72,7 @@ def identity(*, root=None, frozen=None):
     else:
         machine = os.uname().machine.lower() if hasattr(os, "uname") else "other"
     return {
-        "version": __version__,
+        "version": version,
         "install": "release" if frozen else "source",
         "commit": commit,
         "dirty": dirty,

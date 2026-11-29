@@ -2,6 +2,7 @@
 
 import importlib.metadata
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -47,6 +48,9 @@ def collect(root, out, *, distributions=None):
     manifest = {'commit': revision, 'dirty': dirty, 'channel': 'beta-candidate',
                 'python': sys.version.split()[0],
                 'dependencies': sorted(inventory, key=lambda row: row['name'].lower())}
+    sequence = os.environ.get('PAPERFACT_PREVIEW_BUILD', '')
+    if re.fullmatch(r'[1-9][0-9]{0,12}', sequence):
+        manifest['preview_build'] = int(sequence)
     (out.parent / 'build-info.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
     return manifest
 

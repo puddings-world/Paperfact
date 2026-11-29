@@ -33,7 +33,7 @@ from paper_daily import __version__, runtime
 from paper_daily.store import get_kv, set_kv
 
 REPO = "puddings-world/Paperfact"
-RELEASES_API = f"https://api.github.com/repos/{REPO}/releases?per_page=30"
+RELEASES_API = f"https://api.github.com/repos/{REPO}/releases"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
 
 LAST_CHECK = "update.last_check"
@@ -78,6 +78,18 @@ def default_channel(current: str = __version__, env=os.environ) -> str:
     return "beta" if version and version[0] == 0 else "stable"
 
 
+def installed_update_version():
+    from paper_daily.build_identity import identity
+
+    return identity()["version"] if runtime.FROZEN else __version__
+
+
+def update_rank(version):
+    base = parse_version(version) or (0, 0, 0)
+    match = re.search(r"\.dev(\d*)$", version)
+    return (*base, 0, int(match[1] or 0)) if match else (*base, 1, 0)
+
+
 def newest(
     releases: list[dict], current: str, *, include_prerelease: bool = False
 ) -> Release | None:
@@ -85,26 +97,43 @@ def newest(
     preview = bool(re.fullmatch(r"v?\d+\.\d+\.\d+\.dev\d*", current))
     if preview and not runtime.FROZEN:
         return None  # Source checkouts follow Git.
-    have = parse_version(current) or (0, 0, 0)
-    best: tuple[tuple[int, int, int], dict] | None = None
+    have = update_rank(current)
+    best = None
     for item in releases:
         if not isinstance(item, dict) or item.get("draft"):
             continue
         if item.get("prerelease") and not include_prerelease:
             continue
         tag = item.get("tag_name") or ""
-        if not isinstance(tag, str) or VERSION_TAG.fullmatch(tag) is None:
+        if not isinstance(tag, str):
             continue
-        version = parse_version(tag)
-        if version is None or version < have or (version == have and not preview):
+        numbered = re.fullmatch(r"preview-(\d+\.\d+\.\d+\.dev[1-9]\d{0,12})", tag)
+        if numbered:
+            if (not include_prerelease or not item.get("prerelease")
+                    or not re.fullmatch(r"\d+\.\d+\.\d+\.dev\d+", current)
+                    or parse_version(numbered[1]) != parse_version(current)):
+                continue
+            candidate = Release(numbered[1], "", "", "", {
+                a["name"]: a["browser_download_url"] for a in item.get("assets") or []
+            })
+            asset = asset_for(candidate)
+            if not asset or not any(a.get("name") == asset[0] and re.fullmatch(
+                    r"sha256:[0-9a-fA-F]{64}", a.get("digest") or "")
+                    for a in item.get("assets") or []):
+                continue
+            version = numbered[1]
+        elif VERSION_TAG.fullmatch(tag):
+            version = tag[1:]
+        else:
             continue
-        if best is None or version > best[0]:
-            best = (version, item)
+        rank = update_rank(version)
+        if rank > have and (best is None or rank > best[0]):
+            best = (rank, item, version)
     if best is None:
         return None
     item = best[1]
     return Release(
-        version=".".join(map(str, best[0])),
+        version=best[2],
         title=item.get("name") or item["tag_name"],
         notes=item.get("body") or "",
         page=item.get("html_url") or RELEASES_PAGE,
@@ -163,21 +192,30 @@ def headline(notes: str, limit: int = 140) -> str:
 
 def fetch_releases(timeout: float = 10.0) -> list[dict] | None:
     """The repository's releases, or None when GitHub could not be reached."""
+    rows = []
+    normal = 0
+    page = 1
     try:
-        response = httpx.get(
-            RELEASES_API,
-            timeout=timeout,
-            follow_redirects=True,
-            headers={
-                "Accept": "application/vnd.github+json",
-                "User-Agent": f"Paperfact/{__version__}",
-            },
-        )
-        response.raise_for_status()
-        data = response.json()
+        while normal < 30:
+            response = httpx.get(
+                RELEASES_API, params={"per_page": 100, "page": page}, timeout=timeout,
+                follow_redirects=True,
+                headers={"Accept": "application/vnd.github+json",
+                         "User-Agent": f"Paperfact/{__version__}"},
+            )
+            response.raise_for_status()
+            batch = response.json()
+            if not isinstance(batch, list):
+                return None
+            rows.extend(batch)
+            normal += sum(1 for row in batch if isinstance(row, dict)
+                          and not str(row.get("tag_name", "")).startswith("preview-"))
+            if "next" not in response.links or not batch:
+                break
+            page += 1
     except (httpx.HTTPError, ValueError):
         return None
-    return data if isinstance(data, list) else None
+    return rows
 
 
 def check(
@@ -231,7 +269,7 @@ def check(
         return None
     release = Release(**stored)
     # Found before this copy was itself updated: no longer news.
-    if (parse_version(release.version) or (0, 0, 0)) <= (parse_version(current) or (0, 0, 0)):
+    if update_rank(release.version) <= update_rank(current):
         return None
     return release
 

@@ -24,6 +24,10 @@ on:
         type: choice
         options: [all, macos, windows]
         default: all
+      publish_preview:
+        description: Publish validated installers to the public in-app preview channel
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -47,6 +51,7 @@ jobs:
     timeout-minutes: 30
     env:
       # The reports print Chinese; a Windows runner's console is cp1252.
+      PAPERFACT_PREVIEW_BUILD: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop/0.5' && github.run_number || '' }}
       PYTHONIOENCODING: utf-8
       # Linux runs the windows on a virtual X display: Qt WebEngine crashes with
       # no display at all (the offscreen platform) on a runner without a GPU.
@@ -262,6 +267,29 @@ jobs:
             dist/Paperfact-*-macos-arm64.dmg
             dist/Paperfact-*-linux-x86_64.AppImage
           if-no-files-found: error
+
+  preview:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop/0.5' && inputs.publish_preview
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: build-*
+          path: dist
+          merge-multiple: true
+      - name: Publish numbered preview after platform acceptance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base=$(PYTHONPATH=src python -c 'from paper_daily import __version__; print(__version__)')
+          [[ "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.dev$ ]]
+          tag="preview-${base}${GITHUB_RUN_NUMBER}"
+          printf 'Test build %s on develop/0.5. Source revision: %s.\n' "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" > "$RUNNER_TEMP/notes.md"
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Paperfact ${base}${GITHUB_RUN_NUMBER}" --notes-file "$RUNNER_TEMP/notes.md"
 
   draft:
     if: startsWith(github.ref, 'refs/tags/v')

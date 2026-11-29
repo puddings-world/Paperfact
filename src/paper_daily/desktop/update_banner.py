@@ -11,7 +11,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QPushButton
 
-from paper_daily import __version__, runtime, updates
+from paper_daily import runtime, updates
 from paper_daily.desktop.window_workspace import WindowWorkspace
 from paper_daily.store import connect
 
@@ -134,7 +134,8 @@ class UpdateBanner(QFrame):
                         _emit(relay.found, None)
                         return
                     options = {"channel": channel, **({"force": True} if force else {})}
-                    release = updates.check(conn, **options)
+                    release = updates.check(conn, current=updates.installed_update_version(),
+                                            **options)
                     if not force and release is not None and updates.snoozed(conn, release):
                         release = None
             except (OSError, sqlite3.Error, ValueError, TypeError, KeyError):
@@ -183,7 +184,8 @@ class UpdateBanner(QFrame):
         news = updates.headline(release.notes)
         kind = "安裝版" if runtime.FROZEN else "原始碼版"
         channel = "公開 beta" if release.prerelease else "正式發布"
-        text = f"Paperfact {release.version} 可以更新了 · {channel}（目前 {kind} {__version__}）"
+        installed = updates.installed_update_version()
+        text = f"Paperfact {release.version} 可以更新了 · {channel}（目前 {kind} {installed}）"
         summary = f"{text}：{news}" if news else text
         if updates.can_install():
             self.install.setText("更新並重啟")
