@@ -104,3 +104,21 @@ def test_verified_chunks_switch_from_authenticated_peer_to_drive(tmp_path, monke
         assert received.read_bytes() == data and drive_reads == ["part"]
         laptop.lease = time.monotonic() - 1
         assert laptop.fetch(digest, 0, ref) is None
+
+
+def test_route_selects_home_ethernet_over_virtual_switch(monkeypatch):
+    from PySide6.QtNetwork import QNetworkInterface
+
+    def adapter(address):
+        entry = SimpleNamespace(ip=lambda: SimpleNamespace(toString=lambda: address),
+                                prefixLength=lambda: 24)
+        return SimpleNamespace(flags=lambda: QNetworkInterface.InterfaceFlag.IsRunning,
+                               type=lambda: QNetworkInterface.InterfaceType.Ethernet,
+                               addressEntries=lambda: [entry])
+
+    adapters = [adapter("172.17.144.1"), adapter("192.168.68.50")]
+    monkeypatch.setattr(QNetworkInterface, "allInterfaces", lambda: adapters)
+    monkeypatch.setattr(lan_pdf, "_outbound_ipv4", lambda: "192.168.68.50")
+    assert str(lan_pdf.home_interface().ip) == "192.168.68.50"
+    monkeypatch.setattr(lan_pdf, "_outbound_ipv4", lambda: None)
+    assert str(lan_pdf.home_interface().ip) == "172.17.144.1"

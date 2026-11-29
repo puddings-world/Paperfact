@@ -31,10 +31,22 @@ REQUEST = struct.Struct("!32sII32s")
 PREFIX = b"Paperfact PDF LAN v1\x00"
 
 
+def _outbound_ipv4():
+    # UDP connect asks the OS for a route without transmitting a packet.
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("192.0.2.1", 9))
+            return sock.getsockname()[0]
+    except OSError:
+        return None
+
+
 def home_interface():
     from PySide6.QtNetwork import QNetworkInterface
 
     physical = (QNetworkInterface.InterfaceType.Wifi, QNetworkInterface.InterfaceType.Ethernet)
+    preferred = _outbound_ipv4()
+    fallback = None
     for interface in sorted(QNetworkInterface.allInterfaces(),
                             key=lambda item: item.type() not in physical):
         if not interface.flags() & QNetworkInterface.InterfaceFlag.IsRunning:
@@ -45,8 +57,11 @@ def home_interface():
                 continue
             local = ipaddress.ip_interface(f"{addr}/{entry.prefixLength()}")
             if any(local.ip in block for block in PRIVATE):
-                return local
-    return None
+                if addr == preferred:
+                    return local
+                if fallback is None:
+                    fallback = local
+    return fallback
 
 
 def exact(stream, length):

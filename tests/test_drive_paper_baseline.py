@@ -366,8 +366,22 @@ def test_shared_paper_identity_and_interrupted_source_publication(source, tmp_pa
     with pytest.raises(Cancelled):
         receive_initial(directory, peer(), "list", 1, ticket)
     assert visible == [50]
+    # A restored native paper can outlive its device-specific binding.
+    from paper_daily.drive_paper_receive import _local_paper
+
+    last_paper = batches[-1][0]
     with closing(sqlite3.connect(peer_db)) as conn, conn:
-        conn.execute("UPDATE papers SET abstract='Offline annotation'")
+        orphan = _local_paper(conn, peer(), last_paper, None, {})
+        conn.execute("DELETE FROM drive_library_papers WHERE local_id=?", (orphan,))
+        saved_title, = conn.execute("SELECT title FROM papers WHERE id=?", (orphan,)).fetchone()
+        conn.execute("UPDATE papers SET title='Conflicting local title' WHERE id=?", (orphan,))
+    with pytest.raises(ListReviewRequired, match="Possible existing paper"):
+        receive_initial(directory, peer(), "list", 1, Ticket())
+    with closing(sqlite3.connect(peer_db)) as conn, conn:
+        assert conn.execute("SELECT count(*) FROM list_papers").fetchone() == (50,)
+        conn.execute("UPDATE papers SET title=? WHERE id=?", (saved_title, orphan))
+    with closing(sqlite3.connect(peer_db)) as conn, conn:
+        conn.execute("UPDATE papers SET abstract='Offline annotation' WHERE id!=?", (orphan,))
     assert receive_initial(directory, peer(), "list", 1, Ticket()) == accepted
     assert receive_initial(directory, peer(), "list", 1, Ticket()) == accepted
     assert visible == [50, 51]

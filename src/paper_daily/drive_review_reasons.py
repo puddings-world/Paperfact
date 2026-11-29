@@ -21,6 +21,7 @@ _RULES = (
       "workspace changed", "refresh", "selection", "directory"),
      "同步途中資料有變動，下次檢查會自動重試。"),
     (("pdf", "original"), "PDF 原檔與 Drive 上的不同或無法讀取，已保留本機檔案。"),
+    (("possible existing local note",), "本機已有相似筆記，尚未確認是否為同一則；原筆記已保留。"),
     (("note",), "筆記在兩台裝置都改過，已保留兩份待核對。"),
     (("conversation", "message", "answers"), "問答紀錄在兩台裝置不同，待核對。"),
     (("explanation",), "講解版本在兩台裝置不同，待核對。"),

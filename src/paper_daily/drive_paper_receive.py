@@ -53,7 +53,23 @@ def _local_paper(conn, store, paper, published, received, *, taken=None, merged=
     )
     matches = [found for (found,) in matches]
     if local_id in matches:
-        raise ListReviewRequired("Possible existing paper; review before joining this bibliography")
+        from paper_daily.sync_capture import _payload
+
+        row = conn.cursor()
+        row.row_factory = sqlite3.Row
+        existing = row.execute("SELECT * FROM papers WHERE id=?", (local_id,)).fetchone()
+        expected = dict(payload, year=payload["year"] or 0, venue=payload["venue"] or "",
+                        source=payload["source"] or "sync")
+        bound = conn.execute("SELECT 1 FROM drive_library_papers WHERE local_id=? LIMIT 1",
+                             (local_id,)).fetchone()
+        if bound or (taken and taken(local_id)) or _payload(conn, "papers", existing) != expected:
+            raise ListReviewRequired(
+                "Possible existing paper; review before joining this bibliography")
+        conn.execute("INSERT INTO drive_library_papers VALUES(?,?,?)",
+                     (store.context, identity, local_id))
+        if merged is not None:
+            merged.add(local_id)
+        return local_id
     from paper_daily.drive_transfer_progress import report
 
     report("download", title=payload["title"])

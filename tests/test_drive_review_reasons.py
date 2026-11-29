@@ -7,6 +7,8 @@ from paper_daily.drive_review_reasons import LOG_NAME, explain, record
 
 
 def test_reasons_are_explained_by_cause_and_unknown_ones_still_say_something():
+    reason = explain("Possible existing local note; review before joining")
+    assert reason == "本機已有相似筆記，尚未確認是否為同一則；原筆記已保留。"
     assert "PDF" in explain("The local PDF differs from Drive (3)")
     assert "筆記" in explain("Existing note changed; retain both copies for review")
     assert "自動重試" in explain("Bibliography changed while receiving; retry")
