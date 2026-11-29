@@ -299,7 +299,11 @@ flowchart TB
 | Available for | Every AI feature | Deep dive, reference analysis, Q&A |
 
 Use B when a subscription may only be used from its own program, such as a Gemini
-subscription in agy ([AI access policy](docs/ai-access-policy.md)).
+subscription in agy ([AI access policy](docs/ai-access-policy.md)). For agy,
+**AI 設定 → 連接外部 agent → 連接 Antigravity（agy）** writes the connection and a
+usage skill into agy's own configuration after showing the two files it will touch
+([details](docs/local-integration.md#connect-once)); then ask agy
+**"處理 Paperfact 的待辦"**.
 
 ## Version, updates and support
 

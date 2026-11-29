@@ -80,6 +80,17 @@ class AgentHostPanel(QWidget):
         self.copied.setProperty("role", "muted")
         row.addWidget(self.copied, 1)
         layout.addLayout(row)
+        agy = QHBoxLayout()
+        self.agy_button = QPushButton("連接 Antigravity（agy）")
+        self.agy_button.setToolTip("把上方設定與一份使用說明寫進 agy 自己的設定資料夾")
+        self.agy_button.clicked.connect(self._connect_agy)
+        agy.addWidget(self.agy_button)
+        self.agy_status = QLabel("不想手動貼上時用這個；寫入前會先列出要動的檔案。")
+        self.agy_status.setWordWrap(True)
+        self.agy_status.setProperty("role", "muted")
+        self.agy_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        agy.addWidget(self.agy_status, 1)
+        layout.addLayout(agy)
         workspace = QLabel("資料夾：" + str(DATA_DIR.resolve()))
         workspace.setWordWrap(True)
         workspace.setProperty("role", "muted")
@@ -89,6 +100,46 @@ class AgentHostPanel(QWidget):
     def _copy(self):
         QApplication.clipboard().setText(self.config.toPlainText())
         self.copied.setText("已複製。")
+
+    def _connect_agy(self):
+        from paper_daily.agent_host_setup import (
+            UnreadableHostConfig,
+            antigravity_paths,
+            connect_antigravity,
+        )
+
+        config_path, skill_path = antigravity_paths()
+        box = QMessageBox(self)
+        box.setWindowTitle("連接 Antigravity")
+        box.setText(
+            "會寫入 Antigravity 自己的設定，不改 Paperfact 的任何設定：\n\n"
+            f"• {config_path}\n  加入或更新「paperfact」這一項，其他項目不動，原檔會先備份。\n\n"
+            f"• {skill_path}\n  教 agy 怎麼使用 Paperfact 工具的說明。\n\n"
+            "Paperfact 不會啟動 agy，也不會讀取它的登入資料。"
+        )
+        write = box.addButton("寫入", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is not write:
+            return
+        try:
+            done = connect_antigravity()
+        except UnreadableHostConfig:
+            self.agy_status.setText(
+                f"讀不懂 {config_path}，沒有寫入任何東西。請用上方設定手動加入。"
+            )
+            return
+        except OSError as error:
+            self.agy_status.setText(f"無法寫入：{error}")
+            return
+        if not (done.config_written or done.skill_written):
+            self.agy_status.setText("agy 的設定已是最新，沒有變更。")
+            return
+        kept = f"原設定備份在 {done.backup_path}。" if done.backup_path else ""
+        self.agy_status.setText(
+            "已連接。重新開啟 agy，對它說「處理 Paperfact 的待辦」或"
+            "「幫我寫正在讀的這篇的深入分析」。" + kept
+        )
 
 
 class AISettingsPage(QDialog):

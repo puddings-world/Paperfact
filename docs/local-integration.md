@@ -30,6 +30,21 @@ AppImage uses its persistent file path with `--cli` rather than a temporary moun
 The helper works independently of the terminal's current directory. Re-copy
 settings after moving the checkout, executable or workspace.
 
+**Antigravity (agy) in one click.** **AI 設定 → 連接外部 agent → 連接 Antigravity（agy）**
+lists the two files it will write and, after you confirm, writes them:
+
+| File | What changes |
+|---|---|
+| `~/.gemini/config/mcp_config.json` | The `paperfact` entry is added or updated (a `disabled` flag on it is removed). Every other server and field is kept; the previous file is copied to `mcp_config.json.paperfact-<time>.bak` first. |
+| `~/.gemini/config/skills/paperfact-mcp/SKILL.md` | A skill telling agy how to use the tools: pending requests first, then task → answer → save. |
+
+Success reads **已連接…**; a second click reads **agy 的設定已是最新，沒有變更。** A
+configuration that is not valid JSON is left untouched and reported. Paperfact
+never starts agy and never reads its sign-in files. Restart agy, then ask it
+**“處理 Paperfact 的待辦”**. Loading of the skill by agy has not been checked in a
+live agy session; the paths follow [Antigravity's MCP](https://antigravity.google/docs/mcp)
+and [skills](https://antigravity.google/docs/skills.md) documentation.
+
 Ask your connected agent: **“Save these papers as a Paperfact list called
 Model quantization, in this reading order. Preview uncertain matches first.”**
 The host discovers tools and invokes them; you do not type protocol messages.

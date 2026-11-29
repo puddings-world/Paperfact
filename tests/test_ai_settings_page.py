@@ -130,6 +130,47 @@ def test_the_agent_host_tab_gives_the_connection_and_changes_no_setting(page):
     assert llm.SETTINGS_PATH.read_bytes() == before
 
 
+def test_connecting_agy_names_the_files_first_and_writes_only_on_consent(
+    page, monkeypatch, tmp_path
+):
+    from pathlib import Path
+
+    from paper_daily.agent_host_setup import antigravity_paths
+
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    config_path, skill_path = antigravity_paths()
+    before = llm.SETTINGS_PATH.read_bytes()
+    asked = []
+
+    def click(label):
+        def run(box):
+            asked.append(box.text())
+            button = next(b for b in box.buttons() if b.text() == label)
+            monkeypatch.setattr(box, "clickedButton", lambda: button)
+
+        monkeypatch.setattr(QMessageBox, "exec", run)
+
+    click("取消")
+    page.hosts.agy_button.click()
+    assert str(config_path) in asked[0] and str(skill_path) in asked[0]
+    assert not config_path.exists() and not skill_path.exists()
+
+    click("寫入")
+    page.hosts.agy_button.click()
+    shown = json.loads(page.hosts.config.toPlainText())["mcpServers"]["paperfact"]
+    assert json.loads(config_path.read_text(encoding="utf-8"))["mcpServers"]["paperfact"] == shown
+    assert skill_path.exists() and "已連接" in page.hosts.agy_status.text()
+
+    page.hosts.agy_button.click()
+    assert "沒有變更" in page.hosts.agy_status.text()
+
+    config_path.write_text("{broken", encoding="utf-8")
+    page.hosts.agy_button.click()
+    assert "沒有寫入任何東西" in page.hosts.agy_status.text()
+    assert config_path.read_text(encoding="utf-8") == "{broken"
+    assert llm.SETTINGS_PATH.read_bytes() == before
+
+
 def test_the_toolbar_opens_the_settings_window():
     from paper_daily.desktop import main
 
