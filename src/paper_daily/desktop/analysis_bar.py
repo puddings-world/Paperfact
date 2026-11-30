@@ -16,7 +16,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 
-from paper_daily import analyze, store
+from paper_daily import analyze, host_requests, store
 from paper_daily.desktop import ai_style, analysis_status
 
 # The parts the tabs show, named after the tabs; the PDF and the marked passages
@@ -30,10 +30,16 @@ EXPLAIN = (
     "講解和引用分析同時進行，大約三到六分鐘；已經有的部分不會重做。"
 )
 
+WAITING = (
+    "已交給外部 agent。到 agy（或你連接的其他 agent）貼上「處理 Paperfact 的待辦」並送出；"
+    "這句話已複製到剪貼簿。存回後這裡會自動更新。"
+)
+
 
 def describe(
     state: dict[str, bool], running: bool, failures: dict[str, str],
     *, later_outcome: str | None = None, later_query_label: str | None = None,
+    waiting: bool = False,
 ) -> dict[str, object]:
     """What the bar says for a paper: the chips, the button (None for none) and
     whether the button is the one the view is waiting on."""
@@ -45,7 +51,7 @@ def describe(
             chips.append(("todo", f"{name}: 已查詢，尚無可整理資料"))
         elif state.get(step):
             chips.append(("done", f"{name} ✓"))
-        elif running:
+        elif running or waiting:
             chips.append(("busy", f"{name} …"))
         elif failures.get(step):
             chips.append(("warn", f"{name} ✗"))
@@ -68,6 +74,10 @@ def describe(
     if running:
         return {"lead": "深入分析中", "chips": chips, "button": "停止",
                 "primary": False, "tip": "\n".join(tip)}
+    if waiting:
+        # Paperfact cannot wake a host, so the wait ends when the reader acts there.
+        return {"lead": "等待外部 agent", "chips": chips, "button": "取消等待",
+                "primary": False, "tip": WAITING + "\n\n" + "\n".join(tip)}
     if complete:
         return {"lead": "已深入分析", "chips": chips, "button": None,
                 "primary": False, "tip": "\n".join(tip)}
@@ -87,6 +97,7 @@ class AnalysisBar(QWidget):
         self.paper_id: str | None = None
         self._state: dict[str, bool] = {}
         self._was_running = False
+        self._waiting = False
         self._epoch = 0
         self._shown_view = None
         self._status_worker = analysis_status.LatestStatus(self)
@@ -112,6 +123,7 @@ class AnalysisBar(QWidget):
         self.paper_id = paper_id
         self._state = {}
         self._was_running = False
+        self._waiting = False
         self._render(describe({}, bool(self.win.analysis_running(paper_id)), {}))
         self.refresh()
 
@@ -130,6 +142,10 @@ class AnalysisBar(QWidget):
             return
         if self.win.analysis_running(self.paper_id):
             self.win.stop_analysis()
+        elif self._waiting:
+            self.win.cancel_host_wait(self.paper_id)
+            self._waiting = False
+            self.finished.emit()
         elif self.win.analysis_waiting(self.paper_id):
             self.win.cancel_waiting_analysis(self.paper_id)
         else:
@@ -158,21 +174,28 @@ class AnalysisBar(QWidget):
                     return
             except (OSError, ValueError, RuntimeError, sqlite3.Error):
                 return
-            self._apply_status(*result)
+            status, waiting = result
+            if status is not None:
+                self._apply_status(*status, waiting=waiting)
 
-        self._status_worker.run((scope, epoch), lambda: analysis_status.read(scope), apply)
+        def read():
+            return analysis_status.read(scope), bool(
+                host_requests.open_features(scope[1], database=scope[0])
+            )
+
+        self._status_worker.run((scope, epoch), read, apply)
 
     def label_error(self, message):
         self.label.setToolTip(message)
 
-    def _apply_status(self, state, failures, later_outcome=None):
+    def _apply_status(self, state, failures, later_outcome=None, *, waiting=False):
         mine = self.win.analysis_running(self.paper_id)
         activity = getattr(self.win, "_analysis_activity", None)
         if mine and activity is not None:
             activity.update(dict(completed=sum(bool(v) for v in state.values()),
                                  total=len(state), paper_id=self.paper_id))
         # Idle work on the papers ahead can include this one, so any job is watched.
-        busy = self.win.analysis_running()
+        busy = self.win.analysis_running() or waiting
         new = [s for s, ok in state.items() if ok and self._state and not self._state.get(s)]
         self._state = state
         from paper_daily.desktop.later_outcome_status import PreparedEmptyStatus
@@ -181,16 +204,18 @@ class AnalysisBar(QWidget):
                    and later_outcome.unchanged() else None)
         self._render(describe(state, mine, failures,
                               later_outcome=checked.state if checked else None,
-                              later_query_label=checked.query_label if checked else None))
+                              later_query_label=checked.query_label if checked else None,
+                              waiting=waiting and not mine))
         if new:
             self.landed.emit(new)
         if busy and not self._poll.isActive():
             self._poll.start()
         elif not busy:
             self._poll.stop()
-        if self._was_running and not mine:
+        if self._was_running and not mine or self._waiting and not waiting:
             self.finished.emit()
         self._was_running = mine
+        self._waiting = waiting
 
     def _render(self, view: dict) -> None:
         # Polled every two seconds while any analysis runs; restyling an unchanged

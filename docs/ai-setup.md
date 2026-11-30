@@ -51,9 +51,11 @@ does not erase vendor-owned login files; sign out first if needed.
 The compact toolbar button shows the saved service and model; clicking it opens
 the AI settings window, which has three tabs: **全域預設** (account, model and
 usage), **各功能的 AI** (the feature table) and **連接外部 agent** (the MCP entry
-for agy, Claude Code or Codex; it changes no setting in Paperfact, and its
-**連接 Antigravity（agy）** button writes that entry and a skill into agy's own
-configuration after confirmation, see [local integration](local-integration.md)). The button's
+for agy, Claude Code or Codex, with a table comparing the in-app AI and an agent
+host; its **連接 Antigravity（agy）** button writes that entry and a skill into agy's
+own configuration after confirmation, and its **「深入分析」按鈕交給外部 agent**
+switch makes that button queue the work for the agent instead of running the in-app
+AI, see [local integration](local-integration.md)). The button's
 short tooltip shows the account and number of task overrides. Long names shorten
 only on the toolbar. A feature's own picker, opened from that feature, still has
 **進階設定** for the same table.

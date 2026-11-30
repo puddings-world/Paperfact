@@ -7,6 +7,7 @@ import json
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QDialog,
     QHBoxLayout,
     QLabel,
@@ -23,6 +24,35 @@ from paper_daily.desktop.settings_style import apply as style_settings
 DEFAULT, FEATURES, HOSTS = range(3)
 
 
+# (aspect, the in-app AI, an agent host)
+COMPARISON = (
+    ("", "app 內的 AI", "外部 agent"),
+    ("是哪些", "Claude、Codex、API 端點（前兩頁設定）", "agy、Claude Code、Codex 等"),
+    ("怎麼開始", "按按鈕就開始", "按按鈕交出工作，再到 agent 說一句話"),
+    ("誰啟動 AI", "Paperfact", "你自己；Paperfact 不能替你啟動 agy"),
+    ("結果", "自動出現", "agent 存回後自動出現"),
+    ("額度", "前兩頁選的帳號", "agent 自己的方案；Gemini 訂閱只能這樣用"),
+    ("能做的事", "所有 AI 功能", "深度講解、引用分析、回答問題、整理筆記與重點"),
+)
+
+
+def comparison_html() -> str:
+    rows = []
+    for index, cells in enumerate(COMPARISON):
+        tag = "th" if index == 0 else "td"
+        rows.append(
+            "<tr>"
+            + "".join(
+                f"<{tag} align='left' style='padding:3px 14px 3px 0;'>"
+                + (f"<b>{cell}</b>" if column == 0 else cell)
+                + f"</{tag}>"
+                for column, cell in enumerate(cells)
+            )
+            + "</tr>"
+        )
+    return "<table cellspacing='0'>" + "".join(rows) + "</table>"
+
+
 class AgentHostPanel(QWidget):
     """How an agent host reaches Paperfact. It is not a source for the app's buttons."""
 
@@ -37,30 +67,15 @@ class AgentHostPanel(QWidget):
         title = QLabel("連接外部 agent")
         title.setStyleSheet("font-size:22px;font-weight:600;")
         layout.addWidget(title)
-        for text, muted in (
-            (
-                "Paperfact 裡的按鈕只使用前兩頁設定的 Claude、Codex 或 API 端點。"
-                "這一頁是另一種用法：你在 agy、Claude Code、Codex 等 agent 裡工作時，"
-                "讓它讀取你的清單與論文，並用它自己的帳號完成分析後存回 Paperfact。",
-                False,
-            ),
-            (
-                "agent 可以做的事：讀清單與論文、加入論文、深入分析、引用分析、回答論文問題、"
-                "整理筆記與重點。回答由 agent 自己的模型產生，計入它自己的方案；"
-                "Gemini 訂閱只能這樣使用（在 agy 裡）。",
-                True,
-            ),
-            (
-                "存回的結果會出現在已開啟的論文中：頁面上方會提示有更新，按「載入已存更新」即可看到。"
-                "這裡沒有任何設定會把 app 內的按鈕改由 agent 回答。",
-                True,
-            ),
-        ):
-            label = QLabel(text)
-            label.setWordWrap(True)
-            if muted:
-                label.setProperty("role", "muted")
-            layout.addWidget(label)
+        intro = QLabel(
+            "Paperfact 有兩種用 AI 的方式。產出的格式與檢查相同，差別在誰啟動 AI、用誰的額度。"
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        self.compare = QLabel(comparison_html())
+        self.compare.setTextFormat(Qt.TextFormat.RichText)
+        self.compare.setWordWrap(True)
+        layout.addWidget(self.compare)
         step = QLabel(
             "連接方式：把下方設定加入 agent 的 MCP 設定（mcpServers 格式；"
             "其他格式使用相同的 command 與 args），然後重新開啟該 agent。"
@@ -70,7 +85,7 @@ class AgentHostPanel(QWidget):
         layout.addWidget(step)
         self.config = QPlainTextEdit(json.dumps(host_config(), ensure_ascii=False, indent=2))
         self.config.setReadOnly(True)
-        self.config.setMinimumHeight(170)
+        self.config.setMinimumHeight(110)
         layout.addWidget(self.config, 1)
         row = QHBoxLayout()
         self.copy_button = QPushButton("複製 MCP 連線設定")
@@ -91,11 +106,39 @@ class AgentHostPanel(QWidget):
         self.agy_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         agy.addWidget(self.agy_status, 1)
         layout.addLayout(agy)
+        from paper_daily.desktop import host_handoff
+
+        self.hand_over = QCheckBox("「深入分析」按鈕交給外部 agent（不使用 app 內的 AI）")
+        self.hand_over.setChecked(host_handoff.enabled())
+        layout.addWidget(self.hand_over)
+        self.open_agy = QCheckBox("交出工作時，替我開一個 agy 視窗（已開著就不再開）")
+        self.open_agy.setChecked(host_handoff.opens_agy())
+        layout.addWidget(self.open_agy)
+        self.hand_over_note = QLabel(
+            "開啟後，按「深入分析」只會把工作記下來並複製一句話；你到 agent 貼上"
+            f"「{host_handoff.SENTENCE}」送出，它用自己的帳號寫好深度講解與引用分析，"
+            "存回後自動出現。Paperfact 只開視窗，不會替你輸入或送出。"
+            "原文重點與後續研究仍由 app 內的 AI 處理：兩項都存回後再按一次按鈕才會開始。"
+        )
+        self.hand_over_note.setWordWrap(True)
+        self.hand_over_note.setProperty("role", "muted")
+        layout.addWidget(self.hand_over_note)
+        self.hand_over.toggled.connect(self._save_hand_over)
+        self.open_agy.toggled.connect(self._save_hand_over)
+        self.open_agy.setEnabled(self.hand_over.isChecked())
         workspace = QLabel("資料夾：" + str(DATA_DIR.resolve()))
         workspace.setWordWrap(True)
         workspace.setProperty("role", "muted")
         workspace.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(workspace)
+
+    def _save_hand_over(self):
+        from paper_daily.desktop import host_handoff
+
+        self.open_agy.setEnabled(self.hand_over.isChecked())
+        host_handoff.save(
+            enabled=self.hand_over.isChecked(), open_agy=self.open_agy.isChecked()
+        )
 
     def _copy(self):
         QApplication.clipboard().setText(self.config.toPlainText())

@@ -10,6 +10,7 @@ from __future__ import annotations
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
+from pathlib import Path
 
 from paper_daily import store
 
@@ -107,6 +108,34 @@ def finish(feature: str, paper_id: str, *, database=None) -> bool:
 
 def cancel(request_id: int, *, database=None) -> bool:
     return bool(_close("cancelled", "id=?", (request_id,), database))
+
+
+def cancel_paper(paper_id: str, *, database=None) -> int:
+    """The reader stopped waiting for this paper; how many requests that closed."""
+    return _close("cancelled", "paper_id=?", (paper_id,), database)
+
+
+def open_features(paper_id: str, *, database=None) -> set[str]:
+    """The features this paper is still waiting on an agent host for.
+
+    Read-only, because the reader's status check runs it every few seconds and
+    compares the database file before and after: creating the table here would
+    look like the workspace changing under it.
+    """
+    path = Path(database or store.DB_PATH).resolve()
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=30)) as conn:
+        conn.row_factory = sqlite3.Row
+        if not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='research_host_requests'"
+        ).fetchone():
+            return set()
+        return {
+            row["feature"]
+            for row in conn.execute(
+                "SELECT feature FROM research_host_requests WHERE paper_id=? AND state='pending'",
+                (paper_id,),
+            )
+        }
 
 
 def waiting(feature: str, paper_id: str, *, database=None) -> bool:

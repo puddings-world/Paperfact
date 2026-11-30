@@ -7,14 +7,18 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from test_ai_tasks import choose
 from test_ai_tasks import setup as _setup
 
-from paper_daily import llm
+from paper_daily import llm, store
 from paper_daily.desktop.ai_settings import DEFAULT, FEATURES, HOSTS, AISettingsPage
 
 setup = _setup
 
 
 @pytest.fixture
-def page(setup):
+def page(setup, tmp_path, monkeypatch):
+    # The agent host tab keeps its hand-over choice in the workspace database.
+    monkeypatch.setattr(store, "DB_PATH", tmp_path / "papers.db")
+    with store.connect() as conn:
+        conn.executescript(store.SCHEMA)
     widget = AISettingsPage()
     widget.show()
     setup.processEvents()
@@ -176,3 +180,24 @@ def test_the_toolbar_opens_the_settings_window():
 
     source = main.MainWindow._ai_settings.__code__
     assert "AISettingsPage" in source.co_names and "AIPickerDialog" not in source.co_names
+
+
+def test_the_agent_host_tab_compares_the_two_ways_and_keeps_the_hand_over_choice(page):
+    from paper_daily.desktop import host_handoff
+    from paper_daily.desktop.ai_settings import COMPARISON
+
+    before = llm.SETTINGS_PATH.read_bytes()
+    shown = page.hosts.compare.text()
+    assert COMPARISON[0][1:] == ("app 內的 AI", "外部 agent")
+    assert all(cell in shown for row in COMPARISON for cell in row)
+    assert not page.hosts.hand_over.isChecked() and not page.hosts.open_agy.isEnabled()
+    assert host_handoff.SENTENCE in page.hosts.hand_over_note.text()
+
+    page.hosts.hand_over.setChecked(True)
+    assert host_handoff.enabled() and host_handoff.opens_agy()
+    assert page.hosts.open_agy.isEnabled()
+    page.hosts.open_agy.setChecked(False)
+    assert host_handoff.enabled() and not host_handoff.opens_agy()
+    page.hosts.hand_over.setChecked(False)
+    assert not host_handoff.enabled()
+    assert llm.SETTINGS_PATH.read_bytes() == before

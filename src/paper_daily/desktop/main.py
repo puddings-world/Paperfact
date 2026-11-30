@@ -1805,6 +1805,15 @@ class ReaderPage(ManagedDocumentReader, QWidget):
                 "寫好會自動出現在這裡，不用做什麼。在此之前可以先讀左邊的原文，"
                 "或到「問 AI」分頁提問。"
             )
+        elif self.win.host_waiting(self.paper.id):
+            from paper_daily.desktop.host_handoff import SENTENCE
+
+            parts.append(
+                "\n\n---\n\n**已交給外部 agent，等它處理。** 到 agy（或你連接的其他 agent）"
+                f"貼上這句話並送出：\n\n> {SENTENCE}\n\n"
+                "這句話已經複製到剪貼簿。Paperfact 不能替你啟動 agent，所以這一步要由你來做；"
+                "它存回後，講解會自動出現在這裡。不想等了，按右上角的「取消等待」。"
+            )
         else:
             parts.append(
                 "\n\n---\n\n**這篇還沒有深度講解。** 按右上角的「✦ 深入分析」，"
@@ -4353,9 +4362,43 @@ class MainWindow(QWidget):
             self._analysis_activity.finish(False, "無法啟動分析，請重試")
             self._dive_job = None
 
-    @requires_ai(*ANALYSIS_TASKS)
     def analyse_now(self, paper_id: str) -> None:
-        """深入分析 for one paper, asked for by pressing the button.
+        """深入分析 for one paper, asked for by pressing the button: left for an
+        agent host when the reader chose that, otherwise run by the in-app AI."""
+        from paper_daily.desktop import host_handoff
+
+        if not host_handoff.enabled():
+            self._analyse_in_app(paper_id)
+            return
+        try:
+            waiting = host_handoff.hand_over(paper_id)
+        except ValueError as error:
+            QMessageBox.warning(self, "深入分析", f"無法交給外部 agent：{error}")
+            return
+        if not waiting:
+            # What a host can write is done; the remaining steps are the app's own.
+            self._analyse_in_app(paper_id)
+            return
+        QApplication.clipboard().setText(host_handoff.SENTENCE)
+        if host_handoff.opens_agy():
+            host_handoff.open_agy()
+        reader = self.reader_page
+        if reader.paper and reader.paper.id == paper_id:
+            reader._load_dive()
+
+    def host_waiting(self, paper_id: str) -> bool:
+        from paper_daily import host_requests
+
+        return bool(host_requests.open_features(paper_id))
+
+    def cancel_host_wait(self, paper_id: str) -> None:
+        from paper_daily import host_requests
+
+        host_requests.cancel_paper(paper_id)
+
+    @requires_ai(*ANALYSIS_TASKS)
+    def _analyse_in_app(self, paper_id: str) -> None:
+        """Run 深入分析 with the in-app AI.
 
         One analysis job at a time, so the same paper is never analysed twice at
         once; idle work on the papers ahead gives way, and since every step skips

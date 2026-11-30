@@ -303,7 +303,9 @@ subscription in agy ([AI access policy](docs/ai-access-policy.md)). For agy,
 **AI 設定 → 連接外部 agent → 連接 Antigravity（agy）** writes the connection and a
 usage skill into agy's own configuration after showing the two files it will touch
 ([details](docs/local-integration.md#connect-once)); then ask agy
-**"處理 Paperfact 的待辦"**.
+**"處理 Paperfact 的待辦"**. The same tab can make the reader's 深入分析 button
+queue its work for the agent instead of running the in-app AI; you start the agent's
+turn yourself and the result appears in the open paper when it is saved.
 
 ## Version, updates and support
 

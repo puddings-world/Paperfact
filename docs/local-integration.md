@@ -40,10 +40,31 @@ lists the two files it will write and, after you confirm, writes them:
 
 Success reads **已連接…**; a second click reads **agy 的設定已是最新，沒有變更。** A
 configuration that is not valid JSON is left untouched and reported. Paperfact
-never starts agy and never reads its sign-in files. Restart agy, then ask it
+never reads agy's sign-in files and never sends it a prompt. Restart agy, then ask it
 **“處理 Paperfact 的待辦”**. Loading of the skill by agy has not been checked in a
 live agy session; the paths follow [Antigravity's MCP](https://antigravity.google/docs/mcp)
 and [skills](https://antigravity.google/docs/skills.md) documentation.
+
+**Leave 深入分析 to the agent.** On the same tab, **「深入分析」按鈕交給外部 agent**
+changes what the reader's 深入分析 button does (off by default, kept per workspace
+on this device):
+
+| | In-app AI (default) | Agent host (switch on) |
+|---|---|---|
+| Pressing 深入分析 | Starts the analysis | Queues the deep dive and the reference analysis for the paper, and copies **處理 Paperfact 的待辦** to the clipboard |
+| Who starts the AI | Paperfact | You, by sending that sentence in the agent |
+| While waiting | 深入分析中, **停止** | 等待外部 agent, **取消等待** |
+| Result | Appears by itself | Appears by itself once the agent saves it (checked every two seconds while the paper is open) |
+| Account | The one chosen in AI settings | The agent's own plan |
+| Covers | Every step | Deep dive and reference analysis. Once both are saved, pressing the button again runs the remaining steps (original highlights, later work) with the in-app AI |
+
+With **交出工作時，替我開一個 agy 視窗** (on by default, Windows only) Paperfact also
+opens one agy console window, unless the one it opened is still running. It starts
+the program with no prompt: the reader pastes and sends the sentence, because
+Antigravity's consumer terms do not allow another app to drive it. `agy` has an
+initial-prompt flag (`--prompt-interactive`); Paperfact deliberately does not use it.
+Not checked in a live agy session: the end-to-end run from the queued request to
+the saved result.
 
 Ask your connected agent: **“Save these papers as a Paperfact list called
 Model quantization, in this reading order. Preview uncertain matches first.”**
@@ -140,7 +161,7 @@ subscription is used from its official program, never through Paperfact:
 
 | `research.ask.task` | v0.5 development: with `paper_id` and `question`, stores the question in the paper's Q&A and returns `request_id`, `instructions` and `material` (answering rules, the paper's text, earlier turns, the question); with `request_id` alone, reopens a question that has no answer. Paperfact makes no model call. |
 | `research.ask.save` | v0.5 development: publishes the host's answer as the reply to that question through the same checks as the app's own Q&A. Text outside `<answer>` tags is dropped; an empty answer or an already answered question is rejected (`ask_answer_rejected`). `status` is `accepted`, or `candidate` when the inputs changed meanwhile. |
-| `research.tasks.pending` | v0.5 development: the requests the reader left for an agent host, oldest first, each with `feature`, `paper_id`, `title`, `task_tool` and `save_tool`. A saved answer closes its request; a partial reference analysis leaves it open. The queue is local to the device. Nothing in the app adds to it yet. |
+| `research.tasks.pending` | v0.5 development: the requests the reader left for an agent host, oldest first, each with `feature`, `paper_id`, `title`, `task_tool` and `save_tool`. A saved answer closes its request; a partial reference analysis leaves it open. The queue is local to the device. The reader's 深入分析 button adds to it when it is set to leave the work to an agent host. |
 
 Ask the agent: **"Rerun the research context of the Paperfact paper I am reading"**, or
 **"Write the deep dive for that paper."**
