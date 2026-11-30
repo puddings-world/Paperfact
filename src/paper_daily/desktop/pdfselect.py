@@ -210,6 +210,8 @@ class SelectionOverlay(QWidget):
         self.ruler = False
         self._ruler_y: float | None = None
         self._anchor: tuple[int, float, float] | None = None
+        # The passage the explanation beside the page is talking about.
+        self._linked: list[Word] = []
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.IBeamCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
@@ -252,6 +254,7 @@ class SelectionOverlay(QWidget):
         self._mark_words = {}
         self._records = []
         self._words.clear()
+        self._linked = []
         self._close()
         self._doc = candidate
         return True
@@ -434,6 +437,33 @@ class SelectionOverlay(QWidget):
         self.update()
         return True
 
+    def show_linked(self, anchor: dict | None, *, scroll: bool = True) -> bool:
+        """Mark the passage an explanation refers to, without selecting it.
+
+        It is brought into view only when it is not already there, so reading
+        on in the explanation does not keep nudging a page that shows it.
+        """
+        self._linked = []
+        if anchor is not None:
+            self._linked = [
+                w for page in range(anchor["p0"], anchor["p1"] + 1)
+                for w in self.words_on(page)
+                if (anchor["p0"], anchor["o0"]) <= (page, w.order)
+                <= (anchor["p1"], anchor["o1"])
+            ]
+        self.update()
+        if not self._linked:
+            return False
+        if scroll:
+            first, last = self._linked[0], self._linked[-1]
+            top = self.map.doc_y(first.page, first.y0)
+            bottom = self.map.doc_y(last.page, last.y1)
+            bar = self.view.verticalScrollBar()
+            height = self.view.viewport().height()
+            if top < bar.value() or bottom > bar.value() + height:
+                bar.setValue(max(0, min(top - height // 3, bar.maximum())))
+        return True
+
     def find(self, page: int, text: str) -> dict | None:
         """An anchor for `text` where it is printed on `page`, if it can be found.
 
@@ -579,7 +609,8 @@ class SelectionOverlay(QWidget):
 
     def paintEvent(self, _event) -> None:
         band = self.ruler_band()
-        if not self._selected and not self._mark_records and band is None:
+        if (not self._selected and not self._mark_records and band is None
+                and not self._linked):
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -607,6 +638,19 @@ class SelectionOverlay(QWidget):
             rect = self.map.rect_for(word, pages)
             if not rect.isNull():
                 painter.drawRect(rect.adjusted(-1, -1, 1, 1))
+        if self._linked:
+            # Underlined rather than filled: it sits on top of marks and must
+            # not read as one of them.
+            line = QColor(self.pal["accent"])
+            tint = QColor(self.pal["accent"])
+            tint.setAlpha(48)
+            for word in self._linked:
+                rect = self.map.rect_for(word, pages)
+                if not rect.isNull() and self.rect().intersects(rect):
+                    painter.setBrush(tint)
+                    painter.drawRect(rect.adjusted(-1, -1, 1, 1))
+                    painter.setBrush(line)
+                    painter.drawRect(rect.left() - 1, rect.bottom() + 1, rect.width() + 2, 2)
         if band is not None:
             painter.setBrush(QColor(0, 0, 0, 96))
             painter.drawRect(0, 0, self.width(), band[0])

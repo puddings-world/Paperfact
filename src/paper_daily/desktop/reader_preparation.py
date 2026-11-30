@@ -508,6 +508,7 @@ class ReaderPreparation(QObject):
                         if not current():
                             return False
                         reader._dive_highlights = publication.highlights
+                        QTimer.singleShot(0, reader._prepare_sources)
                         return True
 
                     reader.dive_view.setHtml(publication.dive_html, current=dive_current)

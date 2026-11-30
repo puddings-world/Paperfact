@@ -950,6 +950,16 @@ class ReaderPage(ManagedDocumentReader, QWidget):
         )
         self.more_tools.toggled.connect(self._set_tools_shown)
         bar.addWidget(self.more_tools)
+        self.follow_source = QPushButton("原文跟隨講解")
+        self.follow_source.setCheckable(True)
+        self.follow_source.setToolTip(
+            "捲動右邊的講解時，在原文標出它引用的句子或對應的章節；"
+            "關閉後，點講解裡有左側色條的段落仍會帶你過去。"
+        )
+        with connect() as conn:
+            self.follow_source.setChecked(ui_state.read(conn, "ui.follow_source") != "0")
+        self.follow_source.toggled.connect(self._set_follow_source)
+        tools.addWidget(self.follow_source)
         self.open_external = QPushButton("用系統檢視器開啟")
         self.open_external.clicked.connect(self._open_external)
         tools.addWidget(self.open_external)
@@ -1043,6 +1053,14 @@ class ReaderPage(ManagedDocumentReader, QWidget):
         self.tabs = ReadingTabs()
         self.dive_view = rich_view.RichView(pal)
         self.dive_view.anchorClicked.connect(self._dive_source)
+        self.dive_view.sourceVisible.connect(self._show_source)
+        self.dive_view.sourceClicked.connect(
+            lambda ident: self._show_source(ident, asked=True))
+        from paper_daily.desktop.off_thread import OffThread
+
+        self._sources: dict[str, dict] = {}
+        self._source_anchors: dict[str, dict | None] = {}
+        self._source_work = OffThread(self, lane="reader-sources")
         self.tabs.addTab(self.dive_view, "深度講解")
 
         notes = QWidget()
@@ -1298,6 +1316,7 @@ class ReaderPage(ManagedDocumentReader, QWidget):
             originals.invalidate()
         self.qa_presentation.view_changed()
         self.preparation.invalidate(clear=True)
+        self._clear_sources()
         self.figure_pane.invalidate()
         self.reading_positions.invalidate()
         from paper_daily import store
@@ -1683,6 +1702,7 @@ class ReaderPage(ManagedDocumentReader, QWidget):
             else:
                 selection.set_highlights(marks)
             QTimer.singleShot(0, self.reading_positions.bind)
+            QTimer.singleShot(0, self._prepare_sources)
             self._mark_status(marks, selection.hidden_layers)
         except (OSError, sqlite3.Error, ValueError) as exc:
             self.highlight_status.setText(f"螢光標記無法載入：{exc}")
@@ -1823,6 +1843,109 @@ class ReaderPage(ManagedDocumentReader, QWidget):
                 "從上方「AI 設定」檢查目前的 AI 服務。"
             )
         self.preparation.request(dive=True, empty_dive="\n".join(parts))
+
+    # ---- source links ------------------------------------------------------
+    # The explanation quotes the paper and names its sections. Each such passage is
+    # matched to the original, and the one being read is shown beside it.
+    def _clear_sources(self) -> None:
+        self._sources = {}
+        self._source_anchors = {}
+        self._source_work.cancel("sources")
+        self.dive_view.set_targets([])
+        selection = getattr(self.pdf, "selection", None)
+        if selection is not None:
+            selection.show_linked(None)
+
+    def _source_path(self):
+        active = getattr(self, "_active_document", None)
+        if active is not None:
+            return active.path
+        path = self.paper.pdf_path
+        return path if path.exists() else None
+
+    def _prepare_sources(self) -> None:
+        # Only the typeset view can say which paragraph is being read.
+        if not self.paper or not self.dive_view.rich:
+            return
+        path, fingerprint = self._source_path(), self._pdf_fingerprint
+        if path is None or not fingerprint:
+            return
+        from paper_daily import store
+
+        paper_id, database = self.paper.id, Path(store.DB_PATH).resolve()
+        marked = list((self._dive_highlights or {}).get("items") or [])
+
+        def work():
+            from paper_daily import pdf_text, provenance
+
+            with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as conn:
+                dive = conn.execute(
+                    "SELECT body FROM dives WHERE paper_id=?", (paper_id,)
+                ).fetchone()
+                close = conn.execute(
+                    "SELECT body FROM close_readings WHERE paper_id=?", (paper_id,)
+                ).fetchone()
+            return provenance.targets(
+                dive[0] if dive else "", close[0] if close else "", pdf_text.pages(path)
+            )
+
+        def apply(found) -> None:
+            if (not self.paper or self.paper.id != paper_id
+                    or self._pdf_fingerprint != fingerprint):
+                return
+            found = list(found) + [
+                dict(id=f"highlight:{index}", kind="highlight", index=index,
+                     text=item.get("text") or "", page=item.get("page"))
+                for index, item in enumerate(marked)
+            ]
+            self._sources = {target["id"]: target for target in found}
+            self._source_anchors = {}
+            self.dive_view.set_targets(found)
+
+        self._source_work.run("sources", work, apply)
+
+    def _source_anchor(self, ident: str) -> dict | None:
+        target = self._sources.get(ident)
+        selection = getattr(self.pdf, "selection", None)
+        if not target or selection is None or type(target.get("page")) is not int:
+            return None
+        if ident not in self._source_anchors:
+            from paper_daily import provenance
+
+            page = target["page"] - 1
+            self._source_anchors[ident] = provenance.anchor(
+                selection.words_on(page), target.get("find") or target["text"]
+            )
+        return self._source_anchors[ident]
+
+    def _show_source(self, ident: str, *, asked: bool = False) -> None:
+        """Show beside the page the passage the explanation is at. `asked` is a
+        click on the paragraph, which follows even when following is switched off."""
+        selection = getattr(self.pdf, "selection", None)
+        if selection is None or not self.pdf.isVisible():
+            return
+        if not asked and (not self.follow_source.isChecked()
+                          or self.tabs.currentWidget() is not self.dive_view):
+            return
+        target = self._sources.get(ident)
+        if not target or not loaded_document_valid(self):
+            selection.show_linked(None)
+            return
+        anchor = self._source_anchor(ident)
+        if anchor is not None:
+            selection.show_linked(anchor)
+            return
+        selection.show_linked(None)
+        page = target.get("page")
+        # A section whose heading could not be matched word for word still has a page.
+        if type(page) is int and page - 1 not in selection._pages_in_view(selection.map.pages()):
+            selection.scroll_to_page(page - 1)
+
+    def _set_follow_source(self, on: bool) -> None:
+        self.win.remember("follow_source", "1" if on else "0")
+        selection = getattr(self.pdf, "selection", None)
+        if not on and selection is not None:
+            selection.show_linked(None)
 
     def _dive_source(self, url):
         if url.scheme() == "paperfact-highlight":

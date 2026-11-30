@@ -386,6 +386,22 @@ window — navigation, ticking, pinning — stays blue or grey.
   the PDF. Only verified highlights can be picked, so every card points at text that
   is really there. **AI 整理核心論點** in the 筆記 tab makes them for a paper analysed
   before this existed, or remakes them; a card you have edited is kept.
+- **Source links in 深度講解.** While you scroll the explanation, the original on the
+  left shows what the paragraph at the reading line rests on: a sentence the
+  explanation quotes word for word is tinted and underlined in the PDF, and a
+  close-reading section moves the PDF to that section's heading. The original is
+  scrolled only when the passage is not already in view. Paragraphs and headings
+  that have a place in the paper carry a thin rule on their left (accent-coloured for
+  the one currently shown); clicking one leads to its passage. **原文跟隨講解**, under
+  the PDF toolbar's more-tools button, switches the following off; a click still
+  leads there. The links are computed, not generated: quotes of four or more English
+  words and section names the close reading kept in English are looked up in the
+  PDF's text, with no model call and nothing stored. A quote the paper does not
+  contain gets no link, which is itself a signal to check that sentence. On 60 real
+  explanations, 529 of 726 quoted passages (73%) and 161 of 223 close-reading
+  sections (72%) were placed; section titles the explanation translated are not.
+  Only the typeset view follows; the plain fallback view does not. The other AI
+  tabs (問 AI, 脈絡, 筆記) are not linked this way yet.
 - **問 AI** — questions answered from the paper's own extracted text through the
   AI profile chosen in settings, including CLI, vendor APIs or local models.
   **問這一頁** in the PDF toolbar narrows that to the page on screen; a question asked

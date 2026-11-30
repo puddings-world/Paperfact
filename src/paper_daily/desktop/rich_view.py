@@ -42,6 +42,11 @@ def _web_view(owner: RichView, palette: dict[str, str]):
     from PySide6.QtWebEngineWidgets import QWebEngineView
 
     class Page(QWebEnginePage):
+        def javaScriptConsoleMessage(self, _level, message, _line, _source) -> None:
+            # The page's only way to say where the reader is: see rich_html's
+            # source links.
+            owner.page_said(message)
+
         def acceptNavigationRequest(self, url, kind, is_main_frame) -> bool:
             if kind == QWebEnginePage.NavigationType.NavigationTypeLinkClicked:
                 owner.anchorClicked.emit(url)
@@ -58,11 +63,15 @@ def _web_view(owner: RichView, palette: dict[str, str]):
     # Initialize the native WebEngine surface before showing the main window.
     # First-paper content must not recreate/move an already visible window.
     view.setHtml("")
+    view.loadFinished.connect(lambda _ok: owner.send_targets())
     return view
 
 
 class RichView(QWidget):
     anchorClicked = Signal(QUrl)
+    # The passage at the reading line changed ("" for none); a passage was clicked.
+    sourceVisible = Signal(str)
+    sourceClicked = Signal(str)
 
     def __init__(self, palette: dict[str, str], parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -87,6 +96,30 @@ class RichView(QWidget):
         # Which loaded document that was: a change sent to any other is refused there.
         self._page_id = 0
         self._large_page_script = None
+        self._targets: list[dict] = []
+
+    def set_targets(self, targets: list[dict]) -> None:
+        """Name the passages of the shown text that the original can show.
+
+        Only the typeset view follows the reading position; the plain view has
+        no script to report it.
+        """
+        self._targets = list(targets)
+        self.send_targets()
+
+    def send_targets(self) -> None:
+        if self.rich:
+            self.view.page().runJavaScript(
+                "typeof setTargets === 'function' && setTargets("
+                + json.dumps(self._targets, ensure_ascii=False) + ")"
+            )
+
+    def page_said(self, message: str) -> None:
+        kind, _, ident = message.partition(":")
+        if kind == "paperfact-visible":
+            self.sourceVisible.emit(ident)
+        elif kind == "paperfact-jump":
+            self.sourceClicked.emit(ident)
 
     def markdown(self, text: str) -> str:
         return rich_html.markdown(text) if self.rich else md.to_html(text, self.palette_)

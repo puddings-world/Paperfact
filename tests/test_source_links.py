@@ -1,0 +1,216 @@
+"""The passage the explanation is at is shown in the original beside it."""
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+from PySide6.QtWidgets import QApplication
+from test_manual_highlight_ops import QUOTE
+from test_manual_highlight_ui import loaded as _loaded
+from test_research_generation import workspace as _workspace
+
+from paper_daily import provenance
+from paper_daily.desktop import rich_view
+from paper_daily.desktop.main import palette
+from paper_daily.web_assets import WEB_DIR
+
+workspace, loaded = _workspace, _loaded
+
+
+def linked(selection):
+    return " ".join(word.text for word in selection._linked)
+
+
+def test_the_original_shows_the_passage_being_read_without_selecting_it(loaded):
+    reader = loaded.widget
+    selection = reader.pdf.selection
+    reader._sources = {
+        "dive:0/q0": dict(id="dive:0/q0", kind="quote", text=QUOTE, page=1),
+        "dive:0": dict(id="dive:0", kind="section", text="一句話結論", page=None),
+    }
+    reader.tabs.setCurrentWidget(reader.dive_view)
+    assert reader.follow_source.isChecked()
+
+    reader._show_source("dive:0/q0")
+    assert linked(selection) == QUOTE and not selection.selected_text()
+    # A section the paper has no place for clears the mark instead of keeping a stale one.
+    reader._show_source("dive:0")
+    assert selection._linked == []
+    reader._show_source("dive:0/q0")
+    reader._show_source("")
+    assert selection._linked == []
+
+
+def test_following_can_be_switched_off_and_a_click_still_leads_there(loaded):
+    reader = loaded.widget
+    selection = reader.pdf.selection
+    reader._sources = {"q": dict(id="q", kind="quote", text=QUOTE, page=1)}
+    reader.tabs.setCurrentWidget(reader.dive_view)
+    reader._show_source("q")
+    reader.follow_source.setChecked(False)
+    assert selection._linked == []
+    reader._show_source("q")
+    assert selection._linked == []
+    reader._show_source("q", asked=True)
+    assert linked(selection) == QUOTE
+
+    # Another tab's scrolling never moves the original.
+    reader.follow_source.setChecked(True)
+    selection.show_linked(None)
+    reader.tabs.setCurrentIndex(1)
+    reader._show_source("q")
+    assert selection._linked == []
+
+
+def test_a_passage_is_scrolled_to_only_when_it_is_out_of_view(loaded):
+    selection = loaded.widget.pdf.selection
+    anchor = selection.find(0, QUOTE)
+    bar = selection.view.verticalScrollBar()
+    bar.setValue(0)
+    assert selection.show_linked(anchor) and bar.value() == 0
+    assert not selection.show_linked({"p0": 0, "o0": 900, "p1": 0, "o1": 950})
+    assert not selection.show_linked(None) and selection._linked == []
+
+
+def test_targets_are_matched_off_the_window_thread_for_the_paper_on_screen(loaded, monkeypatch):
+    reader = loaded.widget
+    seen, sent = [], []
+
+    def targets(dive, close, pages):
+        seen.append(pages)
+        return [dict(id="dive:0/q0", kind="quote", text=QUOTE, page=1)]
+
+    monkeypatch.setattr(provenance, "targets", targets)
+    monkeypatch.setattr(reader.dive_view, "rich", True)
+    monkeypatch.setattr(reader.dive_view, "set_targets", sent.append)
+    reader._dive_highlights = {"items": [{"text": QUOTE, "page": 1}]}
+    reader._prepare_sources()
+    assert reader._source_work.wait()
+    loaded.app.processEvents()
+    assert QUOTE in seen[-1][0]
+    assert [t["id"] for t in sent[-1]] == ["dive:0/q0", "highlight:0"]
+    assert sent[-1][1]["index"] == 0
+    assert reader._source_anchor("highlight:0") == reader.pdf.selection.find(0, QUOTE)
+
+    # Leaving the paper forgets its passages and the mark they left.
+    reader._show_source("dive:0/q0", asked=True)
+    reader._clear_sources()
+    assert reader._sources == {} and sent[-1] == []
+    assert reader.pdf.selection._linked == []
+
+
+def test_the_plain_view_reports_nothing_and_the_page_messages_are_told_apart(monkeypatch):
+    QApplication.instance() or QApplication([])
+    view = rich_view.RichView(palette())
+    assert not view.rich
+    view.set_targets([dict(id="dive:0", kind="section", text="x", page=None)])
+    seen = []
+    view.sourceVisible.connect(lambda ident: seen.append(("visible", ident)))
+    view.sourceClicked.connect(lambda ident: seen.append(("jump", ident)))
+    view.page_said("paperfact-visible:dive:0/q1")
+    view.page_said("paperfact-visible:")
+    view.page_said("paperfact-jump:close:3")
+    view.page_said("Uncaught TypeError: something else the page logged")
+    assert seen == [("visible", "dive:0/q1"), ("visible", ""), ("jump", "close:3")]
+
+
+SCRIPT = r"""
+import json, sys
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication, QMainWindow
+from paper_daily.desktop import rich_view
+from paper_daily.desktop.main import palette
+
+sys.excepthook = lambda *exc: (sys.__excepthook__(*exc), sys.exit(1))
+
+rich_view.prepare()
+app = QApplication(sys.argv)
+win = QMainWindow()
+view = rich_view.RichView(palette())
+assert view.rich
+win.setCentralWidget(view)
+win.resize(700, 500)
+win.show()
+said = []
+view.sourceVisible.connect(lambda ident: said.append(["visible", ident]))
+view.sourceClicked.connect(lambda ident: said.append(["jump", ident]))
+filler = "".join(f"<p>filler paragraph {n}</p>" for n in range(40))
+body = ("<h2>1 Overview</h2><p>They write “we normalise each layer's inputs” here.</p>"
+        + filler + "<h2>3 <em>Method</em></h2><p>plain</p>" + filler)
+targets = [
+    {"id": "dive:0", "kind": "section", "text": "1 Overview", "page": None},
+    {"id": "dive:0/q0", "kind": "quote", "text": "we normalise each layer's inputs", "page": 2},
+    {"id": "close:1", "kind": "section", "text": "3 Method", "page": 4},
+]
+LOOK = '''JSON.stringify(Array.prototype.map.call(
+  document.querySelectorAll('[data-src]'), function (e) {
+    return [e.tagName, e.getAttribute('data-src'), e.className]; }))'''
+seen = []
+
+def run(script, then):
+    view.view.page().runJavaScript(script, 0, then)
+
+def look(then):
+    run(LOOK, lambda found: (seen.append(json.loads(found)), then()))
+
+def step2():
+    run("document.querySelector('[data-src=\"close:1\"]').scrollIntoView(); 1", lambda _r: None)
+    QTimer.singleShot(700, lambda: look(step3))
+
+def step3():
+    run("document.querySelector('[data-src=\"dive:0/q0\"]').click(); 1", lambda _r: None)
+    QTimer.singleShot(300, step4)
+
+def step4():
+    view.set_targets([])
+    QTimer.singleShot(300, lambda: look(finish))
+
+def finish():
+    print("RESULT " + json.dumps({"seen": seen, "said": said}))
+    app.quit()
+
+view.setHtml(body)
+view.set_targets(targets)
+QTimer.singleShot(2500, lambda: look(step2))
+QTimer.singleShot(20000, lambda: (print("RESULT timeout"), app.quit()))
+app.exec()
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="checked against the Windows window system")
+@pytest.mark.skipif(
+    importlib.util.find_spec("PySide6.QtWebEngineWidgets") is None
+    or not (WEB_DIR / "katex" / "katex.min.js").exists(),
+    reason="needs Qt WebEngine and the vendored web assets",
+)
+def test_the_real_page_marks_its_passages_and_reports_the_one_at_the_reading_line():
+    env = {
+        k: v for k, v in os.environ.items() if k not in ("PAPERFACT_PLAIN_VIEWS", "QT_QPA_PLATFORM")
+    }
+    done = subprocess.run(
+        [sys.executable, "-c", SCRIPT],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=env,
+        encoding="utf-8",
+    )
+    line = next((x for x in done.stdout.splitlines() if x.startswith("RESULT ")), None)
+    assert line and "timeout" not in line, done.stdout[-2000:] + done.stderr[-2000:]
+    result = json.loads(line[len("RESULT ") :])
+    first, scrolled, cleared = result["seen"]
+    assert first == [
+        ["H2", "dive:0", "src-linked"],
+        ["P", "dive:0/q0", "src-linked src-located src-active"],
+        ["H2", "close:1", "src-linked src-located"],
+    ]
+    assert scrolled[2] == ["H2", "close:1", "src-linked src-located src-active"]
+    assert "src-active" not in scrolled[1][2] and cleared == []
+    assert result["said"] == [
+        ["visible", "dive:0/q0"],
+        ["visible", "close:1"],
+        ["jump", "dive:0/q0"],
+    ]

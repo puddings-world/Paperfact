@@ -165,6 +165,14 @@ p {{ margin:0 0 .9em; }} ul,ol {{ margin:0 0 1em; padding-left:1.5em; }}
 li {{ margin:.2em 0; }} strong {{ font-weight:650; }}
 a {{ color:{p["accent"]}; text-decoration:none; }} a:hover {{ text-decoration:underline; }}
 hr {{ border:0; border-top:1px solid {p["border"]}; margin:2em 0; }}
+/* A passage the original can show: a quiet rule, stronger while it is the one
+   shown beside the page. */
+.src-located {{ box-shadow:-3px 0 0 {p["border"]}; cursor:pointer; }}
+.src-located:hover {{ box-shadow:-3px 0 0 {p["firm"]}; }}
+.src-active.src-located {{ box-shadow:-3px 0 0 {p["accent"]};
+  background:{p["accentSoft"]}; }}
+h1.src-located,h2.src-located,h3.src-located,h4.src-located {{ padding-left:8px; }}
+p.src-located,li.src-located {{ padding-left:8px; margin-left:-8px; }}
 blockquote {{ margin:0 0 1em; padding:.4em 1em; color:{p["muted"]};
   border-left:3px solid {p["firm"]}; background:{p["surface"]}; }}
 code {{ font: .9em "JetBrains Mono",Consolas,Menlo,monospace;
@@ -290,6 +298,79 @@ function findHeading(text) {
   }
   return false;
 }
+// ---- source links ---------------------------------------------------------
+// Python names the passages of this text that the paper can show (setTargets).
+// Each is tagged on the block that carries it; the one at the reading line is
+// reported back, so the original beside the page can show the same passage.
+var TARGETS = [], ACTIVE = null, FOLLOW_TIMER = 0;
+function report(kind, id) { console.log('paperfact-' + kind + ':' + id); }
+function squash(text) {
+  return (text || '').toLowerCase().replace(/[^0-9a-zÀ-￿]+/g, '');
+}
+function tagTargets() {
+  var main = document.querySelector('main');
+  if (!main) return;
+  Array.prototype.forEach.call(main.querySelectorAll('[data-src]'), function (el) {
+    el.removeAttribute('data-src');
+    el.classList.remove('src-linked', 'src-located', 'src-active');
+  });
+  ACTIVE = null;
+  if (!TARGETS.length) return;
+  var heads = Array.prototype.slice.call(main.querySelectorAll('h1,h2,h3,h4,h5,h6'));
+  var blocks = Array.prototype.slice.call(main.querySelectorAll('p,li,blockquote,td'));
+  var squashed = blocks.map(function (el) { return squash(el.textContent); });
+  var from = 0;
+  function tag(el, target) {
+    if (!el || el.hasAttribute('data-src')) return;
+    el.setAttribute('data-src', target.id);
+    el.classList.add('src-linked');
+    if (target.page) el.classList.add('src-located');
+  }
+  TARGETS.forEach(function (target) {
+    var want = squash(target.text), i;
+    if (!want) return;
+    if (target.kind === 'section') {
+      for (i = from; i < heads.length; i++) {
+        if (squash(heads[i].textContent) === want) { tag(heads[i], target); from = i + 1; return; }
+      }
+    } else if (target.kind === 'highlight') {
+      var link = main.querySelector('a[href="paperfact-highlight:' + target.index + '"]');
+      tag(link && link.closest('aside,p,li,blockquote'), target);
+    } else {
+      for (i = 0; i < blocks.length; i++) {
+        if (squashed[i].indexOf(want) >= 0 && !blocks[i].hasAttribute('data-src')) {
+          tag(blocks[i], target);
+          return;
+        }
+      }
+    }
+  });
+  followSource();
+}
+function setTargets(list) { TARGETS = list || []; tagTargets(); }
+function followSource() {
+  var line = window.innerHeight * 0.3, found = null;
+  var all = document.querySelectorAll('[data-src]');
+  for (var i = 0; i < all.length; i++) {
+    if (all[i].getBoundingClientRect().top <= line) found = all[i]; else break;
+  }
+  if (found === ACTIVE) return;
+  if (ACTIVE) ACTIVE.classList.remove('src-active');
+  ACTIVE = found;
+  if (found) found.classList.add('src-active');
+  report('visible', found ? found.getAttribute('data-src') : '');
+}
+window.addEventListener('scroll', function () {
+  // A scroll passes many paragraphs; only where it settles is worth showing.
+  clearTimeout(FOLLOW_TIMER);
+  FOLLOW_TIMER = setTimeout(followSource, 140);
+}, { passive: true });
+document.addEventListener('click', function (event) {
+  if (event.target.closest('a,button,summary')) return;
+  if (String(window.getSelection())) return;
+  var el = event.target.closest('[data-src]');
+  if (el) report('jump', el.getAttribute('data-src'));
+});
 function blocks(parent) {
   return Array.prototype.filter.call(parent.childNodes, function (n) { return n.nodeType === 1; });
 }
@@ -317,6 +398,7 @@ function patchMain(html, atEnd, toTop) {
   }
   if (atEnd) window.scrollTo(0, document.body.scrollHeight);
   else if (toTop) window.scrollTo(0, 0);
+  tagTargets();
   return true;
 }
 document.addEventListener('DOMContentLoaded', function () {

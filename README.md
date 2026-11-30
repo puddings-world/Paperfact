@@ -336,6 +336,11 @@ List packages preserve saved reports and original bytes for enrolled and local-o
 receivers. First-enrollment copies use fresh source mappings and retain private
 history. [Reader guide](docs/reader-guide.md) ? [Evidence and limits](docs/analysis-audit.md).
 
+While you scroll an explanation, the original beside it shows the sentence the
+paragraph quotes or the section it explains, and marked paragraphs lead back to
+their passage on a click. The links are looked up in the PDF's text, with no model
+call ([Reader guide](docs/reader-guide.md#using-it)).
+
 This is source preview functionality. Installed Mac/Windows, physical mobile,
 hosted synchronization, installed recovery flows and runtime adoption remain
 acceptance gates; it is not a public v0.5 release.
