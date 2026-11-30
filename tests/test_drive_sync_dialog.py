@@ -238,7 +238,7 @@ def test_device_checkboxes_only_save_reviewed_ids_after_confirmation(dialog, mon
     assert calls == [True] and saved == [["b"]]
     assert view.status.text() == "Saved lists synced."
 
-def test_saved_list_background_survives_dialog_close_and_backs_off(dialog):
+def test_saved_list_background_survives_dialog_close_and_backs_off(dialog, monkeypatch):
     app, view, setup = dialog
     setup.files = object()
     calls = []
@@ -256,6 +256,12 @@ def test_saved_list_background_survives_dialog_close_and_backs_off(dialog):
     view.keep_syncing.click()
     assert view.done_button.text() in view.status.text()
     assert view.sync_lists.text() in view.status.text()
+    from PySide6.QtWidgets import QMessageBox
+
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
+    view.keep_syncing.click()
+    assert view.keep_syncing.isChecked() and view.background.service is setup
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
     view.keep_syncing.click()
     assert not view.keep_syncing.isChecked() and "off" in view.status.text()
     view.keep_syncing.click()
@@ -268,9 +274,12 @@ def test_saved_list_background_survives_dialog_close_and_backs_off(dialog):
     view.owner.sync_status_btn = QPushButton(view.owner)
     runner._display()
     assert "等待關閉同步設定" in view.owner.sync_status_btn.text()
-    assert view.close()
-    runner.tick()
-    wait(app, lambda: runner.worker is None)
+    from paper_daily.desktop.continuous_sync import controller_for
+
+    controller_for(view.owner, view.session)
+    view.done_button.click()
+    assert view.disposed and "已關閉" not in view.owner.sync_status_btn.text()
+    wait(app, lambda: len(calls) == 1 and runner.worker is None)
     assert runner.state == "offline" and runner.timer.interval() == 10000
     assert "10 秒" in view.owner.sync_status_btn.text()
     runner.tick()
@@ -361,7 +370,7 @@ def test_saved_list_background_serializes_foreground_and_drains_on_close(dialog)
     assert len(seen) == 1 and runner.service is None and not runner.timer.isActive()
 
 
-def test_saved_login_menu_reconnects_without_enabling_transfer(dialog):
+def test_saved_login_menu_reconnects_without_enabling_transfer(dialog, monkeypatch):
     app, view, setup = dialog
     library = {"ordinary": True, "items": [{"id": "a", "name": "Example", "selected": True}]}
     remembered = []
@@ -390,6 +399,13 @@ def test_saved_login_menu_reconnects_without_enabling_transfer(dialog):
     view.startup_sync.trigger()
     wait(app, lambda: not view.busy)
     assert view.startup_sync.isChecked() and view.background.service is setup
+    from PySide6.QtWidgets import QMessageBox
+
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
+    view.startup_sync.trigger()
+    assert view.startup_sync.isChecked() and view.background.service is setup
+    assert "startup off" not in remembered
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
     view.startup_sync.trigger()
     wait(app, lambda: not view.busy)
     assert not view.startup_sync.isChecked() and view.background.service is None

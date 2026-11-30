@@ -319,6 +319,10 @@ def controller_for(owner, session, *, blocked=lambda: False):
     button = getattr(owner, "sync_status_btn", None)
     if button is not None:
         def display(value):
+            library = getattr(owner, "_saved_list_sync", None)
+            if value["state"] == "off" and library is not None and library.state != "off":
+                library._display()
+                return
             copy = COPY["zh-TW"]
             button.setText(copy[value["state"]])
             result = value["result"]

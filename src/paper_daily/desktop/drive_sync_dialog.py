@@ -915,11 +915,20 @@ class DriveSyncDialog(QDialog):
         self._start("notes", lambda ticket, progress:
                     self.service.choose_note_sync(list_id, checked, ticket, progress))
 
+    def _confirm_stop(self, message):
+        return QMessageBox.question(
+            self, self.windowTitle(), message,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        ) == QMessageBox.StandardButton.Yes
+
     def _toggle_library_startup(self, checked):
         self.startup_sync.setChecked(not checked)
         if checked:
             self._start("startup_on", lambda t, _: self.service.remember_library(t, startup=True))
-        else:
+        elif self._confirm_stop(self.tr(
+                "Turn off automatic list sync now and after restart on this device?",
+                "要關閉這台裝置的清單自動同步嗎？重新開啟 Paperfact 後也會維持關閉。")):
             self._start("startup_off", lambda t, _: self.service.disable_library_startup(t))
 
     def _background_clicked(self, checked):
@@ -930,7 +939,9 @@ class DriveSyncDialog(QDialog):
                     "choose Sync saved lists now.",
                     "按「繼續閱讀」後開始背景同步。若要留在這裡同步，請按「立即同步已勾選清單」。",
                 ))
-        else:
+        elif self._confirm_stop(self.tr(
+                "Stop background list sync for this session?",
+                "這次使用期間要停止背景清單同步嗎？")):
             self.background.stop()
             self.status.setText(self.tr("Background sync is off.", "背景同步已關閉。"))
         self._buttons()
@@ -1154,7 +1165,7 @@ class DriveSyncDialog(QDialog):
                 self.status.setText(
                     self.tr("Automatic sync is on. You can continue reading.",
                             "自動同步已開啟，可以繼續閱讀。")
-                    if self._ordinary_library and self.startup_sync.isChecked() else
+                    if self._ordinary_library and self.background.service is self.service else
                     self.tr(
                         "Select the lists for this device and save your selection.",
                         "勾選要在這台裝置同步的清單，再儲存選擇。",
@@ -1368,6 +1379,10 @@ class DriveSyncDialog(QDialog):
             self.auto.setChecked(False)
             return False
         if not checked:
+            if not self._confirm_stop(self.tr("Turn off automatic workspace sync?",
+                                              "要關閉工作區自動同步嗎？")):
+                self.auto.setChecked(self.automatic.enabled)
+                return False
             self.automatic.stop()
         session, enabled = self.session, checked
         return self._start(
@@ -1422,4 +1437,7 @@ class DriveSyncDialog(QDialog):
             return
         self.disposed = True
         self.done(QDialog.DialogCode.Rejected)
+        if (self.background.service is not None and self.background.deferred
+                and self.background.worker is None):
+            self.background.timer.start(0)
         event.accept()
