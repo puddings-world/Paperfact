@@ -110,6 +110,33 @@ def test_login_creates_separate_account_without_replacing_default(picker, monkey
     assert llm.settings().account_id == logged_in.account_id
 
 
+def test_signed_out_account_signs_back_in_to_itself(picker, monkeypatch):
+    widget, app = picker
+    account = ai_choices.save(ai_choices.new_account("cli"), "")
+    calls = []
+    signed_in = False
+
+    def auth(cfg, action):
+        nonlocal signed_in
+        calls.append((cfg.account_id, action))
+        if action == "login":
+            signed_in = True
+        return ("已登入：me@example.org", "ok") if signed_in else (None, "尚未登入")
+
+    monkeypatch.setattr(ai_accounts, "auth", auth)
+    before = llm.SETTINGS_PATH.read_bytes()
+    widget._select("cli", selected=account.profile)
+    assert widget.login_button.text() == "重新登入"
+    assert widget.accounts.currentText() == account.profile + "（尚未登入）"
+    widget.login_button.click()
+    app.processEvents()
+    assert (account.account_id, "login") in calls
+    assert llm.SETTINGS_PATH.read_bytes() == before
+    assert widget.cfg.account_id == account.account_id
+    assert widget.login_button.text() == "新增帳號"
+    assert "me@example.org" in widget.accounts.currentText()
+
+
 def test_failed_login_keeps_original_settings_and_restores_controls(picker, monkeypatch):
     widget, _app = picker
     before = llm.SETTINGS_PATH.read_bytes()
