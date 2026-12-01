@@ -122,3 +122,21 @@ def test_route_selects_home_ethernet_over_virtual_switch(monkeypatch):
     assert str(lan_pdf.home_interface().ip) == "192.168.68.50"
     monkeypatch.setattr(lan_pdf, "_outbound_ipv4", lambda: None)
     assert str(lan_pdf.home_interface().ip) == "172.17.144.1"
+
+
+def test_vpn_default_route_does_not_replace_home_wifi(monkeypatch):
+    from PySide6.QtNetwork import QNetworkInterface
+
+    def adapter(address, kind):
+        entry = SimpleNamespace(ip=lambda: SimpleNamespace(toString=lambda: address),
+                                prefixLength=lambda: 24)
+        return SimpleNamespace(flags=lambda: QNetworkInterface.InterfaceFlag.IsRunning,
+                               type=lambda: kind, addressEntries=lambda: [entry])
+
+    vpn = adapter("192.168.100.10", QNetworkInterface.InterfaceType.Ppp)
+    wifi = adapter("192.168.68.53", QNetworkInterface.InterfaceType.Wifi)
+    monkeypatch.setattr(QNetworkInterface, "allInterfaces", lambda: [vpn, wifi])
+    monkeypatch.setattr(lan_pdf, "_outbound_ipv4", lambda: "192.168.100.10")
+    assert str(lan_pdf.home_interface().ip) == "192.168.68.53"
+    monkeypatch.setattr(QNetworkInterface, "allInterfaces", lambda: [vpn])
+    assert str(lan_pdf.home_interface().ip) == "192.168.100.10"
