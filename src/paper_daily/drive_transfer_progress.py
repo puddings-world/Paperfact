@@ -77,19 +77,14 @@ def originals_count(device, drive, total):
         report()
 
 
-def chunk_route(route):
-    state = _active.get()
-    if state and state["event"].get("kind") == "pdf":
-        state["event"]["route"] = route
-
-
-def byte_progress(done, total):
+def byte_progress(done, total, *, speed=None, route=None):
     state = _active.get()
     if state and state["event"].get("kind") == "pdf":
         now = monotonic()
         if done == total or now - state.get("updated", 0) >= 0.25:
             state["updated"] = now
-            state["callback"](dict(state["event"], done=done, size=total))
+            state["callback"](dict(state["event"], done=done, size=total,
+                                   speed=speed, route=route))
 
 
 def batch_upload(batch):
@@ -120,5 +115,8 @@ def describe(event, zh=True):
         parts.append(f"本機 {device}/{total} · Drive {drive}/{total}" if zh
                       else f"Device {device}/{total} · Drive {drive}/{total}")
     if event.get("size"):
-        parts.append(f"{event['done'] / event['size']:.0%}")
+        done, size = event["done"], event["size"]
+        parts.append(f"{done / size:.0%} ({done / 2**20:.1f}/{size / 2**20:.1f} MiB)")
+        if event.get("speed"):
+            parts.append(f"{event['speed'] / 1024:.0f} KiB/s")
     return " · ".join(str(part) for part in parts if part)

@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QSizePolicy,
     QSplitter,
@@ -3363,6 +3364,10 @@ class MainWindow(QWidget):
         self.sync_status_btn.setToolTip("開啟工作區設定以連線及選擇同步方式")
         self.sync_status_btn.clicked.connect(self._sync_settings)
         footer.addWidget(self.sync_status_btn)
+        self.sync_transfer_bar = QProgressBar()
+        self.sync_transfer_bar.setFixedWidth(100)
+        self.sync_transfer_bar.hide()
+        footer.addWidget(self.sync_transfer_bar)
         footer.addStretch(1)
         self.feedback_btn = QPushButton("使用資料與回饋")
         self.feedback_btn.setFlat(True)

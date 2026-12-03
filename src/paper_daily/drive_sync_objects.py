@@ -7,6 +7,7 @@ import os
 import tempfile
 from contextlib import suppress
 from pathlib import Path
+from time import monotonic
 
 from paper_daily.drive_sync_files import MAX_INLINE, DriveMissing, decode, encode, identifier
 from paper_daily.drive_sync_log import reference
@@ -143,14 +144,17 @@ class DriveObjects:
                 if len(raw) != length or hashlib.sha256(raw).hexdigest() != part_hash:
                     raise ValueError("Source bytes changed during Drive upload")
                 # Preallocated IDs and immutable checksum verification handle a lost reply.
+                speed = None
                 try:
                     existing = self.files.owned(
                         ref["id"], self.workspace, "blob", parent=self.folder
                     )
                 except DriveMissing:
                     self._check()
+                    started = monotonic()
                     self.files.put_small(ref["id"], self.folder, self.workspace, "blob", raw,
                                          folder_role=self.folder_role)
+                    speed = length / max(monotonic() - started, 1e-6)
                 else:
                     if (
                         existing.get("size") != str(length)
@@ -158,7 +162,7 @@ class DriveObjects:
                     ):
                         raise ValueError("Drive retry object differs from the captured chunk")
                 confirmed += length
-                byte_progress(confirmed, size)
+                byte_progress(confirmed, size, speed=speed, route="Drive")
             if source.read(1):
                 raise ValueError("Source bytes grew during Drive upload")
         self._check()
@@ -180,7 +184,9 @@ class DriveObjects:
         fetched_all = offset == 0
         for ref, length in boundaries:
             self._check()
+            speed = route = None
             if offset < start + length:
+                started = monotonic()
                 lan = getattr(self.files, "lan_pdf", None)
                 raw = None
                 if (lan is not None and self.folder_role == "directory"
@@ -189,16 +195,14 @@ class DriveObjects:
                 route = "LAN" if raw is not None else "Drive"
                 if raw is None:
                     raw = self.files.read_small(ref, self.folder, self.workspace, "blob")
-                from paper_daily.drive_transfer_progress import chunk_route
-
-                chunk_route(route)
+                speed = len(raw) / max(monotonic() - started, 1e-6)
                 self._check()
                 pending = raw[max(0, offset - start) :]
                 while pending:
                     piece, pending = pending[: store.chunk_bytes], pending[store.chunk_bytes :]
                     offset = store.append(blob, offset, piece)
             start += length
-            byte_progress(start, blob.size)
+            byte_progress(start, blob.size, speed=speed, route=route)
         self._check()
         path = store.finalize(blob)
         if fetched_all and self.folder_role == "directory":

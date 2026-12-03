@@ -89,7 +89,18 @@ def test_verified_chunks_switch_from_authenticated_peer_to_drive(tmp_path, monke
             return chunks[1]
 
         files.read_small = last_chunk
-        assert objects.get(multi, blobs).read_bytes() == larger
+        from paper_daily.drive_transfer_progress import describe, observe, report, stage
+
+        events = []
+        with observe(events.append, None):
+            stage("list", index=1, total=1, name="Papers")
+            stage("pdf")
+            report("download", title="Sample")
+            assert objects.get(multi, blobs).read_bytes() == larger
+        assert events[-1]["route"] == "Drive" and events[-1]["speed"] > 0
+        assert events[-1]["done"] == events[-1]["size"] == len(larger)
+        assert all(not event.get("speed") for event in events[:-1])
+        assert "KiB/s" in describe(events[-1])
         assert drive_reads == ["chunk-1"]
         drive_reads.clear()
         files.read_small = read

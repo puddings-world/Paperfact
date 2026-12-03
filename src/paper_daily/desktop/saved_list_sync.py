@@ -78,6 +78,14 @@ class SavedListSync(QObject):
             elif self.last_checked:
                 labels["waiting"] = f"{self.last_checked} 已核對 · 等待下次檢查 Drive"
         detail = describe(self.detail) if self.state == "working" else ""
+        bar = getattr(self.parent(), "sync_transfer_bar", None)
+        if bar is not None:
+            size = (self.detail or {}).get("size") if detail else None
+            bar.setVisible(bool(size))
+            if size:
+                bar.setValue(self.detail["done"] * 100 // size)
+                bar.setToolTip(detail)
+                bar.setAccessibleName(detail)
         compact = button.fontMetrics().elidedText(detail, Qt.TextElideMode.ElideMiddle, 520)
         button.setText(compact or button.fontMetrics().elidedText(
             labels[self.state], Qt.TextElideMode.ElideRight, 520))
