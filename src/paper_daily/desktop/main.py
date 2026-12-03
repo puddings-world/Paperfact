@@ -1845,8 +1845,9 @@ class ReaderPage(ManagedDocumentReader, QWidget):
         self.preparation.request(dive=True, empty_dive="\n".join(parts))
 
     # ---- source links ------------------------------------------------------
-    # The explanation quotes the paper and names its sections. Each such passage is
-    # matched to the original, and the one being read is shown beside it.
+    # The explanation quotes the paper, points at its figures and names its sections;
+    # a paragraph that does none of these is placed by its wording. Each is matched
+    # to the original, and the one being read is shown beside it.
     def _clear_sources(self) -> None:
         self._sources = {}
         self._source_anchors = {}
@@ -1912,10 +1913,14 @@ class ReaderPage(ManagedDocumentReader, QWidget):
         if ident not in self._source_anchors:
             from paper_daily import provenance
 
-            page = target["page"] - 1
-            self._source_anchors[ident] = provenance.anchor(
-                selection.words_on(page), target.get("find") or target["text"]
-            )
+            words = selection.words_on(target["page"] - 1)
+            if target["kind"] == "near":
+                found = provenance.passage(words, target["terms"])
+            else:
+                found = provenance.anchor(
+                    words, target.get("find") or target["text"],
+                    more=provenance.POINTER_WORDS if target["kind"] == "pointer" else 0)
+            self._source_anchors[ident] = found
         return self._source_anchors[ident]
 
     def _show_source(self, ident: str, *, asked: bool = False) -> None:
@@ -1933,7 +1938,7 @@ class ReaderPage(ManagedDocumentReader, QWidget):
             return
         anchor = self._source_anchor(ident)
         if anchor is not None:
-            selection.show_linked(anchor)
+            selection.show_linked(anchor, exact=target.get("exact", True))
             return
         selection.show_linked(None)
         page = target.get("page")

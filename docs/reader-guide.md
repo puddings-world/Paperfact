@@ -400,6 +400,18 @@ window — navigation, ticking, pinning — stays blue or grey.
   contain gets no link, which is itself a signal to check that sentence. On 60 real
   explanations, 529 of 726 quoted passages (73%) and 161 of 223 close-reading
   sections (72%) were placed; section titles the explanation translated are not.
+  A paragraph with no quote of its own is still placed: when it names a figure,
+  table or section (`Figure 3`, `Table 2`, `Section 5.1`, 圖 3) the PDF goes to
+  that caption or heading, and otherwise to the passage sharing most of its
+  distinctive English terms and figures. That last kind is a likeness, not the
+  paper's words, and is shown differently: a dotted rule beside the paragraph and
+  a tint without underline in the PDF. It needs at least four shared terms that
+  most of the paper does not use; an opinion the paper has no words for gets no
+  link. With these, 57% of all paragraphs across the same 60 explanations have a
+  place (529 quotes, 1,563 pointers, 1,640 likenesses) and every one of the 60 has
+  links. A pill at the bottom right of the explanation says how many paragraphs
+  can be compared, or that none can; hovering a marked paragraph says which kind
+  of link it has.
   Only the typeset view follows; the plain fallback view does not. The other AI
   tabs (問 AI, 脈絡, 筆記) are not linked this way yet.
 - **問 AI** — questions answered from the paper's own extracted text through the

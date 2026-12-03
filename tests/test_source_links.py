@@ -44,6 +44,26 @@ def test_the_original_shows_the_passage_being_read_without_selecting_it(loaded):
     assert selection._linked == []
 
 
+def test_a_likeness_is_marked_from_its_terms_and_not_as_the_papers_words(loaded):
+    reader = loaded.widget
+    selection = reader.pdf.selection
+    reader._sources = {
+        "p": dict(id="p", kind="near", text="x", page=1, exact=False,
+                  terms={"original": 1.5, "experiment": 1.5}),
+        "f": dict(id="f", kind="pointer", text="x", page=1, exact=True, find="Original"),
+        "q": dict(id="q", kind="quote", text=QUOTE, page=1),
+    }  # fmt: skip
+    reader.tabs.setCurrentWidget(reader.dive_view)
+    reader._show_source("p")
+    assert linked(selection) == QUOTE and selection._linked_exact is False
+    reader._show_source("q")
+    assert linked(selection) == QUOTE and selection._linked_exact is True
+    # A pointer's mark runs on into what follows the label.
+    reader._show_source("f")
+    assert linked(selection).startswith(QUOTE) and selection._linked_exact is True
+    assert len(selection._linked) > 1
+
+
 def test_following_can_be_switched_off_and_a_click_still_leads_there(loaded):
     reader = loaded.widget
     selection = reader.pdf.selection
@@ -144,7 +164,11 @@ targets = [
     {"id": "dive:0", "kind": "section", "text": "1 Overview", "page": None},
     {"id": "dive:0/q0", "kind": "quote", "text": "we normalise each layer's inputs", "page": 2},
     {"id": "close:1", "kind": "section", "text": "3 Method", "page": 4},
+    {"id": "close:1/p0", "kind": "near", "text": "filler paragraph 39", "page": 5,
+     "exact": False, "terms": {"filler": 1.2}},
 ]
+NOTE = "(document.getElementById('src-note') || {}).textContent || ''"
+notes = []
 LOOK = '''JSON.stringify(Array.prototype.map.call(
   document.querySelectorAll('[data-src]'), function (e) {
     return [e.tagName, e.getAttribute('data-src'), e.className]; }))'''
@@ -165,11 +189,17 @@ def step3():
     QTimer.singleShot(300, step4)
 
 def step4():
+    run(NOTE, notes.append)
+    view.set_targets([{"id": "dive:0", "kind": "section", "text": "1 Overview", "page": None}])
+    QTimer.singleShot(300, step5)
+
+def step5():
+    run(NOTE, notes.append)
     view.set_targets([])
-    QTimer.singleShot(300, lambda: look(finish))
+    QTimer.singleShot(300, lambda: (run(NOTE, notes.append), look(finish)))
 
 def finish():
-    print("RESULT " + json.dumps({"seen": seen, "said": said}))
+    print("RESULT " + json.dumps({"seen": seen, "said": said, "notes": notes}))
     app.quit()
 
 view.setHtml(body)
@@ -205,12 +235,21 @@ def test_the_real_page_marks_its_passages_and_reports_the_one_at_the_reading_lin
     assert first == [
         ["H2", "dive:0", "src-linked"],
         ["P", "dive:0/q0", "src-linked src-located src-active"],
+        ["P", "close:1/p0", "src-linked src-located src-near"],
         ["H2", "close:1", "src-linked src-located"],
     ]
-    assert scrolled[2] == ["H2", "close:1", "src-linked src-located src-active"]
+    assert scrolled[3] == ["H2", "close:1", "src-linked src-located src-active"]
+    # The page says how much of it the original can show, and when none of it can.
+    assert result["notes"] == [
+        "可對照原文 3 段（1 段為相近段落）",
+        "這份講解沒有可對照原文的段落",
+        "",
+    ]
     assert "src-active" not in scrolled[1][2] and cleared == []
     assert result["said"] == [
         ["visible", "dive:0/q0"],
         ["visible", "close:1"],
         ["jump", "dive:0/q0"],
+        # Sent a section the paper has no place for: the mark beside it is cleared.
+        ["visible", "dive:0"],
     ]

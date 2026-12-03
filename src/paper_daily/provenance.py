@@ -1,13 +1,17 @@
 """Where an explanation's own words can be checked against the paper.
 
-An explanation already quotes the paper word for word and its close reading reuses
-the paper's section names. Those are matched to the PDF's pages here, so the reader
-can show the passage beside the paragraph that leans on it. Nothing is asked of a
-model and nothing is stored: the same texts always give the same targets.
+An explanation quotes the paper word for word, points at its figures, tables and
+sections, and its close reading reuses the paper's section names. Those are matched
+to the PDF's pages here, so the reader can show the passage beside the paragraph
+that leans on it. A paragraph with none of these is placed at the passage that
+shares most of its distinctive terms, and is marked as such: `exact` is False.
+Nothing is asked of a model and nothing is stored: the same texts always give the
+same targets.
 """
 
 from __future__ import annotations
 
+import math
 import re
 
 from paper_daily.paper_highlights import normalize
@@ -23,6 +27,32 @@ _BLOCKQUOTE = re.compile(r"(?m)^>\s?(.+)$")
 _ELLIPSIS = re.compile(r"\s*(?:\[\s*)?(?:\.{3,}|…+)(?:\s*\])?\s*")
 _NUMBER = re.compile(r"^(\d+(?:\.\d+)*)\.?\s+(.+)$")
 _MARKUP = re.compile(r"[*_`#]+")
+_FENCE = re.compile(r"(?ms)^[ \t]*(```|~~~).*?^[ \t]*\1[^\n]*$|^[ \t]*\$\$.*?\$\$[ \t]*$")
+_MATH = re.compile(r"\$[^$\n]+\$")
+_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+_LINK = re.compile(r"\]\([^)\n]*\)")
+_UNPRINTED = re.compile(r"[$`\[\]\\<>|]|https?://\S+")
+_POINTER = re.compile(
+    r"\b(Figure|Fig|Table|Tab|Algorithm|Alg|Section|Sec)s?\.?\s*(\d+(?:\.\d+)*)"
+    r"|(圖|表)\s*(\d+)"
+)
+_POINTS_AT = {
+    "figure": ("Figure", "Fig."), "fig": ("Figure", "Fig."), "圖": ("Figure", "Fig."),
+    "table": ("Table", "Tab."), "tab": ("Table", "Tab."), "表": ("Table", "Tab."),
+    "algorithm": ("Algorithm",), "alg": ("Algorithm",),
+}  # fmt: skip
+_TERM = re.compile(r"[A-Za-z]{3,}|\d+\.\d+")
+_BROKEN = re.compile(r"-\n(?=[a-z])")
+
+# A pointer's mark runs on from the label into the caption or the section's opening.
+POINTER_WORDS = 24
+# A passage is a window of the page's words; these are a paragraph's worth.
+WINDOW, STRIDE = 60, 20
+# Fewer shared terms than this is coincidence, not the passage being explained.
+MIN_TERMS = 4
+MIN_SHARE = 0.3
+DISTINCTIVE = 1.0
+MAX_TERMS = 40
 
 
 def compact(text: str) -> str:
@@ -50,6 +80,95 @@ def quotes(text: str) -> list[str]:
             ):
                 found.append(piece)
     return found
+
+
+def paragraphs(text: str) -> list[str]:
+    """The paragraphs and list items a section is typeset into, in order."""
+    out: list[str] = []
+    for chunk in re.split(r"\n[ \t]*\n", _FENCE.sub("\n\n", text)):
+        lines = [x for x in chunk.splitlines() if x.strip() and x.lstrip()[:1] not in "#|"]
+        if not lines:
+            continue
+        if not any(_ITEM.match(x) for x in lines):
+            out.append(" ".join(x.strip().lstrip("> ") for x in lines))
+            continue
+        for line in lines:
+            if _ITEM.match(line) or not out:
+                out.append(_ITEM.sub("", line, count=1).strip())
+            else:
+                out[-1] += " " + line.strip()
+    return out
+
+
+def _shown(paragraph: str) -> str:
+    """A stretch of the paragraph the typeset page prints as written.
+
+    Maths, code and links are redrawn by the page, so the stretch before the first
+    of them is what the page can be searched for.
+    """
+    for run in _UNPRINTED.split(_LINK.sub("]", paragraph)):
+        run = _MARKUP.sub("", run).strip()
+        if sum(c.isalnum() for c in run) >= 10:
+            return run[:60]
+    return ""
+
+
+def terms(text: str) -> set[str]:
+    """The words a passage can be recognised by: Latin words and decimal figures."""
+    found = set()
+    for token in _TERM.findall(_BROKEN.sub("", text)):
+        token = token.lower()
+        found.add(token[:-1] if len(token) > 4 and token.endswith("s") else token)
+    return found
+
+
+def _pointer_place(kind: str, number: str, pages) -> tuple[int | None, str]:
+    """Where the paper prints the figure, table or section a paragraph points at."""
+    if kind in ("section", "sec"):
+        patterns = [
+            rf"(?m)^[ \t]*{re.escape(number)}\.?[ \t]+[A-Z][^\n]{{2,80}}$",
+            rf"(?m)^[ \t]*{re.escape(number)}\.?[ \t]*\n[ \t]*[A-Z][^\n]{{2,80}}$",
+        ]
+    else:
+        # The caption, which opens a line, rather than a mention in running text.
+        patterns = [
+            rf"(?m)^[ \t]*{re.escape(label)}[ \t]*{re.escape(number)}[ \t]*[:.|]"
+            for label in _POINTS_AT[kind]
+        ]
+    for pattern in patterns:
+        for index, page in enumerate(pages, 1):
+            found = re.search(pattern, page)
+            if found:
+                return index, " ".join(found[0].split())
+    return None, ""
+
+
+def _windows(pages) -> list[tuple[int, set[str]]]:
+    out = []
+    for index, page in enumerate(pages, 1):
+        tokens = _TERM.findall(_BROKEN.sub("", page))
+        for start in range(0, max(1, len(tokens) - WINDOW + STRIDE), STRIDE):
+            out.append((index, terms(" ".join(tokens[start : start + WINDOW]))))
+    return out
+
+
+def _nearest(wanted: set[str], windows, weight: dict) -> tuple[int | None, dict]:
+    """The page whose passage shares most of a paragraph's distinctive terms."""
+    wanted = {t for t in wanted if weight.get(t, 0) > 0}
+    total = sum(weight[t] for t in wanted)
+    best, shared = None, set()
+    score = 0.0
+    for page, window in windows:
+        both = wanted & window
+        value = sum(weight[t] for t in both)
+        if value > score:
+            best, shared, score = page, both, value
+    # A term most of the paper uses says nothing about where in it.
+    telling = [t for t in shared if weight[t] >= DISTINCTIVE]
+    if best is None or len(telling) < MIN_TERMS or score < MIN_SHARE * total:
+        return None, {}
+    top = sorted(shared, key=lambda t: (-weight[t], t))[:MAX_TERMS]
+    return best, {t: round(weight[t], 2) for t in top}
 
 
 def _section_forms(title: str) -> list[str]:
@@ -89,8 +208,19 @@ def targets(dive: str | None, close: str | None, pages) -> list[dict]:
     paper has no place for it, so the view can tell "nothing to show" from "not yet
     looked at"; its `page` is then None. Pages count from 1. `text` is what the
     explanation shows and `find` what the page prints.
+
+    A paragraph without a quote of its own follows: kind "pointer" when it names a
+    figure, table or section the paper prints, else kind "near" with the `terms` it
+    shares with the closest passage. Both carry `exact: False` when the place is
+    a judgement of likeness rather than the paper's own words.
     """
     compacted = [compact(page) for page in pages]
+    windows = _windows(pages)
+    count: dict[str, int] = {}
+    for _page, window in windows:
+        for term in window:
+            count[term] = count.get(term, 0) + 1
+    weight = {t: math.log(len(windows) / n) for t, n in count.items()}
     reached = 0
     out: list[dict] = []
     quoted = 0
@@ -103,6 +233,7 @@ def targets(dive: str | None, close: str | None, pages) -> list[dict]:
             page, printed = _section_place(title, compacted, reached)
             reached = page - 1 if page else reached
         out.append(dict(id=section["id"], kind="section", text=title, page=page, find=printed))
+        placed: list[str] = []
         for number, quote in enumerate(quotes(section["text"])):
             needle = compact(quote)
             where = next((i for i, text in enumerate(compacted, 1) if needle in text), None)
@@ -117,14 +248,61 @@ def targets(dive: str | None, close: str | None, pages) -> list[dict]:
                         find=quote,
                     )
                 )
+                placed.append(quote)
+        if not windows:
+            continue
+        for number, paragraph in enumerate(paragraphs(section["text"])):
+            shown = _shown(paragraph)
+            if not shown or any(quote in paragraph for quote in placed):
+                continue
+            ident = f"{section['id']}/p{number}"
+            for found in _POINTER.finditer(_MATH.sub(" ", paragraph)):
+                kind, digits = (found[1] or found[3]).lower(), found[2] or found[4]
+                where, printed = _pointer_place(kind, digits, pages)
+                if where is not None:
+                    out.append(
+                        dict(id=ident, kind="pointer", text=shown, page=where, find=printed,
+                             exact=True)
+                    )  # fmt: skip
+                    break
+            else:
+                where, shared = _nearest(terms(_MATH.sub(" ", paragraph)), windows, weight)
+                if where is not None:
+                    out.append(
+                        dict(id=ident, kind="near", text=shown, page=where, terms=shared,
+                             exact=False)
+                    )  # fmt: skip
     return out
 
 
-def anchor(words, text: str) -> dict | None:
+def passage(words, shared: dict) -> dict | None:
+    """The stretch of a page's words that holds most of the terms a paragraph shares.
+
+    It is cut back to its first and last shared term, so the mark covers the
+    passage and not the lines around it.
+    """
+    if not words or not shared:
+        return None
+    held = [terms(word.text) & shared.keys() for word in words]
+    best, score = None, 0.0
+    for start in range(0, max(1, len(words) - WINDOW + STRIDE), 5):
+        seen = set().union(*held[start : start + WINDOW])
+        value = sum(shared[t] for t in seen)
+        if value > score:
+            best, score = start, value
+    if best is None:
+        return None
+    hits = [i for i in range(best, min(best + WINDOW, len(words))) if held[i]]
+    first, last = words[hits[0]], words[hits[-1]]
+    return {"p0": first.page, "o0": first.order, "p1": last.page, "o1": last.order}
+
+
+def anchor(words, text: str, *, more: int = 0) -> dict | None:
     """The run of a page's words that prints `text`, as a word-order anchor.
 
     `words` are that page's words in reading order (`.page`, `.order`, `.text`,
     `.y0`). A word broken across lines by a hyphen is rejoined, as the quote has it.
+    `more` words after the run are taken too, for a label that opens a caption.
     """
     needle = compact(text)
     if not needle or not words:
@@ -141,5 +319,6 @@ def anchor(words, text: str) -> dict | None:
     start = "".join(parts).find(needle)
     if start < 0:
         return None
-    first, last = words[positions[start]], words[positions[start + len(needle) - 1]]
+    end = min(positions[start + len(needle) - 1] + more, len(words) - 1)
+    first, last = words[positions[start]], words[end]
     return {"p0": first.page, "o0": first.order, "p1": last.page, "o1": last.order}

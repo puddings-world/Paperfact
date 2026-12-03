@@ -212,6 +212,7 @@ class SelectionOverlay(QWidget):
         self._anchor: tuple[int, float, float] | None = None
         # The passage the explanation beside the page is talking about.
         self._linked: list[Word] = []
+        self._linked_exact = True
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.IBeamCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
@@ -437,13 +438,18 @@ class SelectionOverlay(QWidget):
         self.update()
         return True
 
-    def show_linked(self, anchor: dict | None, *, scroll: bool = True) -> bool:
+    def show_linked(
+        self, anchor: dict | None, *, scroll: bool = True, exact: bool = True
+    ) -> bool:
         """Mark the passage an explanation refers to, without selecting it.
 
         It is brought into view only when it is not already there, so reading
-        on in the explanation does not keep nudging a page that shows it.
+        on in the explanation does not keep nudging a page that shows it. A
+        passage placed by likeness (`exact` False) is tinted but not underlined:
+        the underline says "these words".
         """
         self._linked = []
+        self._linked_exact = exact
         if anchor is not None:
             self._linked = [
                 w for page in range(anchor["p0"], anchor["p1"] + 1)
@@ -643,12 +649,14 @@ class SelectionOverlay(QWidget):
             # not read as one of them.
             line = QColor(self.pal["accent"])
             tint = QColor(self.pal["accent"])
-            tint.setAlpha(48)
+            tint.setAlpha(48 if self._linked_exact else 30)
             for word in self._linked:
                 rect = self.map.rect_for(word, pages)
                 if not rect.isNull() and self.rect().intersects(rect):
                     painter.setBrush(tint)
                     painter.drawRect(rect.adjusted(-1, -1, 1, 1))
+                    if not self._linked_exact:
+                        continue
                     painter.setBrush(line)
                     painter.drawRect(rect.left() - 1, rect.bottom() + 1, rect.width() + 2, 2)
         if band is not None:

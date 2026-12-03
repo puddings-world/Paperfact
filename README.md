@@ -337,7 +337,8 @@ receivers. First-enrollment copies use fresh source mappings and retain private
 history. [Reader guide](docs/reader-guide.md) ? [Evidence and limits](docs/analysis-audit.md).
 
 While you scroll an explanation, the original beside it shows the sentence the
-paragraph quotes or the section it explains, and marked paragraphs lead back to
+paragraph quotes, the figure, table or section it points at, or failing those the
+passage closest to it in wording (marked as a likeness), and marked paragraphs lead back to
 their passage on a click. The links are looked up in the PDF's text, with no model
 call ([Reader guide](docs/reader-guide.md#using-it)).
 

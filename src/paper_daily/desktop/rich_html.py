@@ -167,12 +167,19 @@ a {{ color:{p["accent"]}; text-decoration:none; }} a:hover {{ text-decoration:un
 hr {{ border:0; border-top:1px solid {p["border"]}; margin:2em 0; }}
 /* A passage the original can show: a quiet rule, stronger while it is the one
    shown beside the page. */
-.src-located {{ box-shadow:-3px 0 0 {p["border"]}; cursor:pointer; }}
-.src-located:hover {{ box-shadow:-3px 0 0 {p["firm"]}; }}
+.src-located {{ box-shadow:-3px 0 0 {p["firm"]}; cursor:pointer; }}
+.src-located:hover {{ box-shadow:-3px 0 0 {p["accent"]}; }}
 .src-active.src-located {{ box-shadow:-3px 0 0 {p["accent"]};
   background:{p["accentSoft"]}; }}
 h1.src-located,h2.src-located,h3.src-located,h4.src-located {{ padding-left:8px; }}
 p.src-located,li.src-located {{ padding-left:8px; margin-left:-8px; }}
+/* Placed by likeness of wording, not by the paper's own words: a dotted rule. */
+p.src-near,li.src-near,td.src-near,blockquote.src-near {{ box-shadow:none;
+  border-left:3px dotted {p["firm"]}; padding-left:5px; }}
+.src-near.src-active {{ border-left-color:{p["accent"]}; box-shadow:none; }}
+#src-note {{ position:fixed; right:14px; bottom:10px; font-size:11px; color:{p["muted"]};
+  background:{p["sunk"]}; border:1px solid {p["border"]}; border-radius:10px;
+  padding:2px 9px; opacity:.92; pointer-events:auto; cursor:default; }}
 blockquote {{ margin:0 0 1em; padding:.4em 1em; color:{p["muted"]};
   border-left:3px solid {p["firm"]}; background:{p["surface"]}; }}
 code {{ font: .9em "JetBrains Mono",Consolas,Menlo,monospace;
@@ -312,9 +319,12 @@ function tagTargets() {
   if (!main) return;
   Array.prototype.forEach.call(main.querySelectorAll('[data-src]'), function (el) {
     el.removeAttribute('data-src');
-    el.classList.remove('src-linked', 'src-located', 'src-active');
+    el.classList.remove('src-linked', 'src-located', 'src-active', 'src-near');
+    el.removeAttribute('title');
   });
   ACTIVE = null;
+  var note = document.getElementById('src-note');
+  if (note) note.remove();
   if (!TARGETS.length) return;
   var heads = Array.prototype.slice.call(main.querySelectorAll('h1,h2,h3,h4,h5,h6'));
   var blocks = Array.prototype.slice.call(main.querySelectorAll('p,li,blockquote,td'));
@@ -324,7 +334,10 @@ function tagTargets() {
     if (!el || el.hasAttribute('data-src')) return;
     el.setAttribute('data-src', target.id);
     el.classList.add('src-linked');
-    if (target.page) el.classList.add('src-located');
+    if (!target.page) return;
+    el.classList.add('src-located');
+    if (target.exact === false) el.classList.add('src-near');
+    el.title = SOURCE_HINT[target.kind] || SOURCE_HINT.quote;
   }
   TARGETS.forEach(function (target) {
     var want = squash(target.text), i;
@@ -345,8 +358,28 @@ function tagTargets() {
       }
     }
   });
+  // Says the links are there before a rule at the margin is noticed, and says so
+  // too when this text has nothing the paper can show.
+  var located = main.querySelectorAll('.src-located').length;
+  var near = main.querySelectorAll('.src-near').length;
+  note = document.createElement('div');
+  note.id = 'src-note';
+  note.textContent = located
+    ? '可對照原文 ' + located + ' 段' + (near ? '（' + near + ' 段為相近段落）' : '')
+    : '這份講解沒有可對照原文的段落';
+  note.title = '左側有色條的段落可以對照原文：捲到那裡，左邊的 PDF 會標出對應處；'
+    + '點一下直接跳過去。實線是原文逐字或講解指明的圖表章節，'
+    + '虛線是依用詞找出的最相近段落，不是逐字對應。';
+  document.body.appendChild(note);
   followSource();
 }
+var SOURCE_HINT = {
+  quote: '原文逐字出現這句話，點一下看原文',
+  highlight: '原文的重點句，點一下看原文',
+  section: '原文的這一節，點一下看原文',
+  pointer: '這段指到的圖、表或章節，點一下看原文',
+  near: '原文中用詞最相近的段落（不是逐字對應），點一下看原文'
+};
 function setTargets(list) { TARGETS = list || []; tagTargets(); }
 function followSource() {
   var line = window.innerHeight * 0.3, found = null;
