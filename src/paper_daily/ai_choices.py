@@ -38,6 +38,13 @@ def remember_identity(cfg, text):
     _account_labels[account_key(cfg)] = text
 
 
+def signed_out(cfg):
+    """List a signed-out account by its own name; the reason it failed names no account."""
+    _account_labels[account_key(cfg)] = (
+        f"{cfg.profile or '獨立帳號'}（尚未登入）" if cfg.account_id else "本機帳號（尚未登入）"
+    )
+
+
 def account_label(cfg):
     if cfg.backend not in CLI_BACKENDS:
         name = cfg.profile or "API 連線"

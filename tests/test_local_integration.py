@@ -413,3 +413,11 @@ def test_process_cannot_rebind_an_imported_workspace(workspace):
     with pytest.raises(SystemExit) as exc:
         main(["integration", "lists.list", "--workspace", str(workspace / "different")])
     assert exc.value.code == 2 and not (workspace / "different").exists()
+
+
+def test_arxiv_reference_without_a_venue_is_saved_as_a_preprint(workspace):
+    value = ops.commit(preview(), "request-venue", ["0", "1"])
+    with store.connect() as conn:
+        venues = dict(conn.execute("SELECT title, venue FROM papers"))
+    assert venues == {"研究 A": "unknown", "Research B": "arXiv"}
+    assert value["added"] == 2

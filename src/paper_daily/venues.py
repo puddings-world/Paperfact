@@ -144,7 +144,10 @@ def refresh(conn, paper_ids: list[str], log=print) -> int:
         row = conn.execute(
             "SELECT title, venue, year, doi FROM papers WHERE id=?", (pid,)
         ).fetchone()
-        if row is None or not (is_preprint(row["venue"]) or short(row["venue"]) == "LNCS"):
+        # An import that named no venue stores "unknown", which is as unchecked as a preprint.
+        if row is None or not (
+            row["venue"] == "unknown" or is_preprint(row["venue"]) or short(row["venue"]) == "LNCS"
+        ):
             continue
         found = published(row["title"])
         if not found:

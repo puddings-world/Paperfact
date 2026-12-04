@@ -57,7 +57,9 @@ def home_interface():
                 continue
             local = ipaddress.ip_interface(f"{addr}/{entry.prefixLength()}")
             if any(local.ip in block for block in PRIVATE):
-                if addr == preferred:
+                # A VPN takes the default route and may itself use a private range; the
+                # peers are on the Wi-Fi or Ethernet network, not behind the tunnel.
+                if addr == preferred and interface.type() in physical:
                     return local
                 if fallback is None:
                     fallback = local

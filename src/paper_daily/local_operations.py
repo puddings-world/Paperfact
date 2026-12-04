@@ -320,7 +320,10 @@ def commit(
                         dict(
                             id=paper_id,
                             title=paper["title"],
-                            venue=paper["venue"] or "unknown",
+                            # An arXiv id with no venue is a preprint until `venues` finds more.
+                            venue="arXiv"
+                            if paper["arxiv_id"] and paper["venue"] in ("", "unknown")
+                            else paper["venue"] or "unknown",
                             year=paper["year"],
                             authors_json=_json(paper["authors"]),
                             doi=paper["doi"] or None,

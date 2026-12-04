@@ -54,3 +54,26 @@ def test_refresh_replaces_a_stale_preprint_venue(monkeypatch):
     assert venues.short(row["venue"]) == "IJCARS"
     assert row["doi"] == "10.1007/s11548-025-03408-y"
     assert asked == ["SASVi - Segment Any Surgical Video"]
+
+
+def test_refresh_checks_an_import_that_named_no_venue(monkeypatch):
+    import sqlite3
+
+    from paper_daily import store
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript(store.SCHEMA)
+    store._migrate(conn)
+    store.upsert_papers(conn, [
+        {"id": "ref:fpt", "title": "FPTQuant", "venue": "unknown", "year": 2025,
+         "source": "local-integration"},
+        {"id": "ref:new", "title": "Dual-QK", "venue": "unknown", "year": 2026,
+         "source": "local-integration"},
+    ])
+    found = {"FPTQuant": {"venue": "International Conference on Machine Learning",
+                          "year": 2026, "doi": None}}
+    monkeypatch.setattr(venues, "published", found.get)
+    assert venues.refresh(conn, ["ref:fpt", "ref:new"], log=lambda _m: None) == 1
+    rows = dict(conn.execute("SELECT id, venue FROM papers"))
+    assert venues.short(rows["ref:fpt"]) == "ICML" and rows["ref:new"] == "unknown"

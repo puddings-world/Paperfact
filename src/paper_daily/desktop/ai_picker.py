@@ -112,6 +112,7 @@ class AIPickerDialog(QDialog):
         self.manage_button = QPushButton("帳號選項")
         menu = QMenu(self.manage_button)
         menu.addAction("設定暱稱…", self._rename)
+        menu.addAction("新增另一個帳號…", lambda: self._login(another=True))
         self.logout_action = menu.addAction("登出此帳號…", self._logout)
         menu.addSeparator()
         menu.addAction("移除此連線…", self._forget)
@@ -354,7 +355,12 @@ class AIPickerDialog(QDialog):
             result = json.loads(text)
             self.account_status.setText(result["account"])
             self._authenticated = result.get("authenticated", True)
-            ai_choices.remember_identity(cfg, result["account"])
+            if self._authenticated:
+                ai_choices.remember_identity(cfg, result["account"])
+            else:
+                ai_choices.signed_out(cfg)
+            if cfg.account_id:
+                self.login_button.setText("新增帳號" if self._authenticated else "重新登入")
             if self._authenticated:
                 identity = ai_choices.account_title(cfg)
                 self.account_status.setText(
@@ -453,7 +459,7 @@ class AIPickerDialog(QDialog):
         ):
             widget.setEnabled(not busy)
 
-    def _login(self):
+    def _login(self, _checked=False, *, another=False):
         if self.auth_runner.busy:
             return
         self.runner.cancel_read()
@@ -466,12 +472,22 @@ class AIPickerDialog(QDialog):
         except ValueError:
             QDesktopServices.openUrl(QUrl(ai_choices.HELP[self.cfg.backend]))
             return
-        cfg = ai_choices.new_account(self.cfg.backend, self._model())
+        # A signed-out account signs back in to itself: a new account here would
+        # leave every feature that uses this one still asking for a login.
+        again = bool(self.cfg.account_id) and self._authenticated is False and not another
+        cfg = self.cfg if again else ai_choices.new_account(self.cfg.backend, self._model())
         self._busy(True)
-        self.notice.setText("請在瀏覽器完成登入；原帳號仍會保留。")
+        self.notice.setText(
+            "請在瀏覽器完成登入。" if again else "請在瀏覽器完成登入；原帳號仍會保留。"
+        )
 
         def done(_text):
             self._busy(False)
+            if again:
+                self.account_status.setText("登入完成")
+                self.notice.clear()
+                QTimer.singleShot(0, self._inspect)
+                return
             try:
                 saved = ai_choices.save(cfg, cfg.model, activate=False)
             except (ValueError, OSError) as exc:
@@ -546,8 +562,9 @@ class AIPickerDialog(QDialog):
 
         def done(_):
             self._busy(False)
-            ai_choices.remember_identity(cfg, "尚未登入")
+            ai_choices.signed_out(cfg)
             self._authenticated = False
+            self.login_button.setText("重新登入")
             usage_cache.invalidate(cfg)
             self.account_status.setText("已登出；可新增獨立登入後重新分配給各功能。")
             self.usage.reset(cfg)
