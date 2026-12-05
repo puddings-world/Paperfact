@@ -19,6 +19,7 @@ import time
 from datetime import UTC, datetime
 from difflib import SequenceMatcher
 from functools import lru_cache
+from html import escape as html_escape
 from pathlib import Path
 from uuid import uuid4
 
@@ -167,6 +168,81 @@ def opened_label(stamp: str | None, now: datetime | None = None) -> str | None:
     return f"{when.month}/{when.day} 開過"
 
 
+def local_time(stamp: str | None) -> datetime | None:
+    try:
+        when = datetime.fromisoformat(stamp) if stamp else None
+    except ValueError:
+        return None
+    return when.astimezone() if when is not None and when.tzinfo is not None else None
+
+
+def day_label(stamp: str | None) -> str | None:
+    when = local_time(stamp)
+    return f"{when.month}/{when.day}" if when else None
+
+
+def nightly_note(
+    papers, now: datetime | None = None, latest: dict | None = None
+) -> tuple[str, dict[str, str]]:
+    """What the list page says about the nightly run and recent analyses.
+
+    Returns the rich text and what each of its links stands for. The run opens the
+    app on its paper, but a reader who has gone back to a list of thousands has no
+    other way to find that paper, or the ones an analysis has just finished.
+    `latest` is the workspace's last served paper (`id`, `title`, `at`, `listed`),
+    named when this list does not hold it.
+    """
+    now = now or datetime.now().astimezone()
+    parts, links = [], {}
+    served = [p for p in papers if local_time(getattr(p, "recommended_at", None))]
+    if served:
+        last = max(served, key=lambda p: local_time(p.recommended_at))
+        when = local_time(last.recommended_at)
+        today = when.date() == now.date()
+        day = "今日推薦" if today else f"最近一次推薦（{when.month}/{when.day}）"
+        title = last.title if len(last.title) <= 70 else last.title[:69] + "…"
+        links["open"] = last.id
+        parts.append(
+            f"{day}：<a href='open'>{html_escape(title)}</a>"
+            f"（{when:%H:%M} 送達）· <a href='sort:recommended'>看每晚推薦的紀錄"
+            f"（{len(served)} 篇）</a>"
+        )
+    elsewhere = latest if latest and local_time(latest["at"]) else None
+    newer = elsewhere and (
+        not served or local_time(elsewhere["at"]) > local_time(last.recommended_at)
+    )
+    if newer and all(p.id != elsewhere["id"] for p in papers):
+        when = local_time(elsewhere["at"])
+        title = elsewhere["title"]
+        title = title if len(title) <= 70 else title[:69] + "…"
+        day = "今日" if when.date() == now.date() else f"{when.month}/{when.day}"
+        if elsewhere["listed"]:
+            links["elsewhere"] = elsewhere["id"]
+            parts.insert(0, (
+                f"{day}推薦（在另一份清單）：<a href='elsewhere'>{html_escape(title)}</a>"
+            ))
+        else:
+            # Said rather than hidden: the run served a paper nothing can open.
+            parts.insert(0, (
+                f"{day}推薦的是延伸閱讀《{html_escape(title)}》，"
+                "它不在任何清單裡，目前無法從 app 開啟"
+            ))
+    fresh = [
+        p for p in papers
+        if (when := local_time(getattr(p, "analysed_at", None)))
+        and 0 <= (now - when).total_seconds() < RECENT_ANALYSIS
+    ]
+    if fresh:
+        parts.append(
+            f"最近 24 小時講解完成 {len(fresh)} 篇 · "
+            "<a href='sort:analysed'>依完成時間排列</a>"
+        )
+    return "　｜　".join(parts), links
+
+
+RECENT_ANALYSIS = 24 * 3600
+
+
 # Stored by id, not position, so adding a sort never changes what a saved choice means.
 # In the menu's order, which is also how much each one matters: the chosen sort
 # decides first, and papers it ties are ordered by the sorts in TIEBREAK, top
@@ -185,6 +261,8 @@ SORTS = [
     ), False),
     ("todo", "待分析的在前", lambda p: (_analysed(p), not p.has_pdf), False),
     ("title", "標題 A → Z", lambda p: p.title.lower(), False),
+    ("recommended", "每晚推薦 新 → 舊", lambda p: getattr(p, "recommended_at", None) or "", True),
+    ("analysed", "講解完成 新 → 舊", lambda p: getattr(p, "analysed_at", None) or "", True),
     ("custom", "自訂順序", None, False),
 ]
 SORT_IDS = [sort[0] for sort in SORTS]
@@ -215,6 +293,8 @@ def ordered(rows: list, sort_id: str) -> list:
 # The tag a sort orders by comes first on every row, so the column being sorted
 # reads straight down the list; the others keep one fixed order behind it.
 SORT_TAG = {
+    "recommended": "recommended",
+    "analysed": "analysed",
     "recent": "opened",
     "citations": "cites",
     "newest": "venue",
@@ -430,6 +510,14 @@ class PaperDelegate(QStyledItemDelegate):
             out.append(("cites", f"{paper.citations:,} cites", p["muted"], p["sunk"]))
         if paper.dependents:
             out.append(("depends", f"{paper.dependents} 篇依賴", p["accent"], p["accentSoft"]))
+        served = local_time(getattr(paper, "recommended_at", None))
+        if served:
+            today = served.date() == datetime.now().astimezone().date()
+            text = "今日推薦" if today else f"{served.month}/{served.day} 推薦"
+            out.append(("recommended", text, p["accent"], p["accentSoft"]))
+        written = day_label(getattr(paper, "analysed_at", None)) if sort == "analysed" else None
+        if written:
+            out.append(("analysed", f"{written} 講解完成", p["done"], p["doneSoft"]))
         parts = (("講解", paper.has_dive), ("承先", paper.has_cites), ("啟後", paper.has_later))
         if all(ok for _n, ok in parts):
             out.append(("analysis", "已分析", p["done"], p["doneSoft"]))
@@ -619,6 +707,17 @@ class QueuePage(QWidget):
         self.blurb.setWordWrap(True)
         self.blurb.setStyleSheet(f"color:{pal['muted']};font-size:12px;")
         outer.addWidget(self.blurb)
+
+        self.nightly = QLabel()
+        self.nightly.setTextFormat(Qt.TextFormat.RichText)
+        self.nightly.setStyleSheet(
+            f"color:{pal['ink']};font-size:12px;background:{pal['accentSoft']};"
+            "border-radius:6px;padding:5px 9px;"
+        )
+        self.nightly.linkActivated.connect(self._nightly_link)
+        self.nightly.hide()
+        self._nightly_links: dict[str, str] = {}
+        outer.addWidget(self.nightly)
 
         controls = QHBoxLayout()
         controls.setSpacing(8)
@@ -1063,6 +1162,8 @@ class QueuePage(QWidget):
                 "最新年份優先,同一年之內按影響力排序。點任一篇直接開讀,"
                 "或按「下一篇」取下一篇未讀的。"
             )
+
+        self._show_nightly()
 
         # oral/spotlight, principle type and 地基 come from the conference crawl;
         # in an imported list they filter almost everything away.
@@ -1518,6 +1619,28 @@ class QueuePage(QWidget):
         where = "清單" if self.win.active_list else "佇列"
         self.count.setText(f"顯示 {len(rows)} 篇 · {where}共 {total} 篇 · 已讀 {read} 篇")
         self.update_pocket_btn()
+
+    def _show_nightly(self) -> None:
+        # A window that is not the main one has no workspace to ask.
+        data = getattr(self.win, "data", None)
+        latest = data.last_recommended() if data is not None else None
+        text, self._nightly_links = nightly_note(self.win.papers, latest=latest)
+        self.nightly.setText(text)
+        self.nightly.setVisible(bool(text))
+
+    def _nightly_link(self, link: str) -> None:
+        if link == "open":
+            self.win.open_paper(self._nightly_links["open"])
+        elif link == "elsewhere":
+            self.win.open_anywhere(self._nightly_links["elsewhere"])
+        elif link.startswith("sort:"):
+            # The filters would hide the very papers the link promises.
+            self.search.clear()
+            for box in (self.f_unread, self.f_history, self.f_todo, self.f_nopdf,
+                        self.f_award, self.f_principle, self.f_pdf, self.f_roots):
+                box.setChecked(False)
+            self.sort.setCurrentIndex(SORT_IDS.index(link.partition(":")[2]))
+            self.view.scrollToTop()
 
     def _sort_changed(self, index: int) -> None:
         # Worth remembering: someone who reads a list by citation count reads the

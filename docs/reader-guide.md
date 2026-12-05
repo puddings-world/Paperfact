@@ -129,7 +129,15 @@ The other sorts: by citations, by date
 either way (year, and the month from the arXiv id within a year), grouped by venue
 (MICCAI, IPCAI, IJCARS, MedIA, TMI … then other venues, preprints last), grouped by
 paper type, unanalysed first, by how many queued papers depend on it, by when you last
-marked it read, or by title. It applies to a reading list as much as to the queue — a colleague's
+marked it read, by title, by when the nightly run recommended it (**每晚推薦 新 → 舊**),
+or by when its explanation was written (**講解完成 新 → 舊**). A bar under the list's
+blurb names the nightly run's latest paper with a link that opens it, a link to the
+recommendation history (that sort, with search and filters cleared), and how many
+explanations were finished in the last 24 hours with a link to the second sort. A
+recommended paper carries a `今日推薦` or `12/4 推薦` tag in every sort. When the
+run's latest paper is in another list the bar opens it there; when it is in no
+list (a companion reference pulled forward from the ranked queue) the bar says so,
+because no page of the app can open it. It applies to a reading list as much as to the queue — a colleague's
 bibliography is usually in citation order by accident, and "oldest first" is how you
 read a lineage. Two things deliberately do not move: the number on each row stays the
 paper's place in the queue or the list, so sorting is a way to look at that order

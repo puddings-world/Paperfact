@@ -194,6 +194,11 @@ class Paper:
     opened_at: str | None = None
     _document_status: object | None = None
     _loaded_document: object | None = None
+    # When the nightly run last served it, whatever list it is shown in: a list's
+    # own delivered_at only means the paper was opened there.
+    recommended_at: str | None = None
+    # When its explanation was written, so what an analysis just made can be found.
+    analysed_at: str | None = None
 
     @property
     def read(self) -> bool:
@@ -255,6 +260,8 @@ def _row_to_paper(r: sqlite3.Row) -> Paper:
         has_cites=bool(r["has_cites"]),
         has_later=bool(r["has_later"]),
         pdf_failed=bool(r["pdf_failed"]),
+        recommended_at=r["recommended_at"],
+        analysed_at=r["analysed_at"],
     )
 
 
@@ -272,7 +279,10 @@ class Data:
         "       EXISTS(SELECT 1 FROM cites c WHERE c.paper_id = p.id) has_cites, "
         "       EXISTS(SELECT 1 FROM kv WHERE kv.key = 'followups.checked.' || p.id) has_later, "
         "       EXISTS(SELECT 1 FROM kv WHERE kv.key = 'analyze.failed.pdf.' || p.id "
-        "              AND kv.value != 'null') pdf_failed "
+        "              AND kv.value != 'null') pdf_failed, "
+        "       (SELECT MAX(g.delivered_at) FROM reading_log g WHERE g.paper_id = p.id) "
+        "       recommended_at, "
+        "       (SELECT d.written_at FROM dives d WHERE d.paper_id = p.id) analysed_at "
         "FROM queue q JOIN papers p ON p.id = q.paper_id "
         "WHERE q.state != 'skipped' ORDER BY q.rank LIMIT ?"
     )
@@ -288,10 +298,30 @@ class Data:
         "       EXISTS(SELECT 1 FROM cites c WHERE c.paper_id = p.id) has_cites, "
         "       EXISTS(SELECT 1 FROM kv WHERE kv.key = 'followups.checked.' || p.id) has_later, "
         "       EXISTS(SELECT 1 FROM kv WHERE kv.key = 'analyze.failed.pdf.' || p.id "
-        "              AND kv.value != 'null') pdf_failed "
+        "              AND kv.value != 'null') pdf_failed, "
+        "       (SELECT MAX(g.delivered_at) FROM reading_log g WHERE g.paper_id = p.id) "
+        "       recommended_at, "
+        "       (SELECT d.written_at FROM dives d WHERE d.paper_id = p.id) analysed_at "
         "FROM list_papers lp JOIN papers p ON p.id = lp.paper_id "
         "WHERE lp.list_id = ? ORDER BY lp.position,lp.paper_id LIMIT ?"
     )
+
+    def last_recommended(self) -> dict | None:
+        """What the nightly run served last, and whether any list holds it.
+
+        The run takes from the ranked queue; a reference it pulls forward may be in
+        no list, and then no page of the app can open it.
+        """
+        with connect() as conn:
+            row = conn.execute(
+                "SELECT g.paper_id, p.title, g.delivered_at, "
+                "EXISTS(SELECT 1 FROM list_papers lp WHERE lp.paper_id = g.paper_id) listed "
+                "FROM reading_log g JOIN papers p ON p.id = g.paper_id "
+                "ORDER BY g.delivered_at DESC LIMIT 1"
+            ).fetchone()
+        if row is None:
+            return None
+        return dict(id=row[0], title=row[1], at=row[2], listed=bool(row[3]))
 
     def queue(self, limit: int = 100_000, list_id: str | None = None) -> list[Paper]:
         with connect() as conn:
