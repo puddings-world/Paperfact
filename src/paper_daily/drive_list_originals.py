@@ -99,8 +99,33 @@ class DriveListOriginals:
             originals[paper] = dict(incarnation=incarnation, manifest=manifest)
             manifests[paper] = manifest
             changed = True
-        if not changed:
-            return manifests
+        if changed:
+            self._commit(observation, entry, originals, len(batch))
+        return manifests
+
+    def replace_many(self, batch):
+        """Publish originals this device deliberately replaced over the ones Drive holds.
+
+        Each item names the original it replaced. Drive must still hold exactly that
+        one: a replacement published from elsewhere in the meantime is not overwritten.
+        The earlier bytes stay on Drive, unreferenced.
+        """
+        observation, entry, originals = self._read()
+        for paper, incarnation, path, expected, previous in batch:
+            self.member(paper, incarnation)
+            prior = originals.get(paper)
+            if (not isinstance(expected, BlobManifest) or prior is None
+                    or checked_manifest(prior["manifest"])[0] != previous):
+                raise ListReviewRequired("This paper already has a different original on Drive")
+            from paper_daily.drive_transfer_progress import report
+
+            report("upload", paper=paper)
+            manifest = self.objects.put(path, expected=expected)
+            originals[paper] = dict(incarnation=incarnation, manifest=manifest)
+        if batch:
+            self._commit(observation, entry, originals, len(batch))
+
+    def _commit(self, observation, entry, originals, count):
         generation = entry.originals_head.generation + 1 if entry.originals_head else 1
         raw = encode(self._record(generation, originals), MAX_INLINE)
         directory = self.directory
@@ -112,9 +137,8 @@ class DriveListOriginals:
         self.check()
         from paper_daily.drive_transfer_progress import report
 
-        report("index", count=len(batch))
+        report("index", count=count)
         directory.upsert(observation, [replace(entry, originals_head=head)], check=self.check)
-        return manifests
 
     def download(self, paper, incarnation, blobs):
         self.member(paper, incarnation)

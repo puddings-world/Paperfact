@@ -1,4 +1,17 @@
-"""Exchange selected ordinary-reader PDF originals without replacing a local file."""
+"""Exchange selected ordinary-reader PDF originals.
+
+A local file is never overwritten on a difference alone. Two cases are not a
+difference to review but a replacement to carry out, and both keep the earlier file:
+
+- This device replaced the original on purpose (the app's replacement keeps the
+  earlier file in pdf/replaced/), and that earlier file is the one Drive holds: the
+  new original is published over it.
+- The local file is one this device knows was the Drive original, and Drive now
+  holds another: it was replaced elsewhere, so the new one is installed and the
+  local file moves to pdf/replaced-by-sync/.
+
+When both hold at once the intent cannot be told, and it stays a difference.
+"""
 
 import hashlib
 import os
@@ -76,6 +89,75 @@ def _install(index, path, blobs, manifest, expected):
         index.ticket.checkpoint(publish)
 
 
+REPLACED = "replaced"  # where the app's own replacement keeps the earlier file
+SUPERSEDED = "replaced-by-sync"  # kept apart: it must never read as a local decision
+
+
+class _Known:
+    """What this device has seen as a paper's Drive original, kept beside its Drive cache.
+
+    Per paper: the same bytes under another paper are that paper's original, not
+    evidence about this one.
+    """
+
+    def __init__(self, folder):
+        self.path = Path(folder) / "known-originals.txt"
+        self.added = []
+        try:
+            self.seen = set(self.path.read_text(encoding="ascii").split())
+        except FileNotFoundError:
+            self.seen = set()
+
+    def add(self, paper, manifest):
+        key = paper + ":" + manifest.sha256
+        if key not in self.seen:
+            self.seen.add(key)
+            self.added.append(key)
+
+    def has(self, paper, manifest):
+        return paper + ":" + manifest.sha256 in self.seen
+
+    def save(self):
+        if self.added:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.path.open("a", encoding="ascii", newline="\n") as stream:
+                stream.write("".join(key + "\n" for key in self.added))
+            self.added.clear()
+
+
+def _retired(root, path, memory):
+    """The original the app's replacement set aside for this paper, if it is a sound PDF."""
+    retired = root / REPLACED / path.name
+    try:
+        return _document(retired, memory) if retired.is_file() else None
+    except (ListReviewRequired, OSError, ValueError):
+        return None
+
+
+def _supersede(index, root, path, blobs, manifest, expected):
+    """Install the original Drive now holds; the local one is kept, out of the way."""
+    verified = index.objects.get(manifest, blobs, expected=expected)
+    kept = _owned_path(root / SUPERSEDED)
+    kept.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root) as staging:
+        copy = Path(staging) / "original.pdf"
+        shutil.copyfile(verified, copy)
+        if _document(copy, {}) != expected:
+            raise ListReviewRequired("Downloaded PDF does not match its selected original")
+
+        def publish():
+            index.check()
+            _owned_path(path)
+            os.replace(path, kept / path.name)
+            os.replace(copy, path)
+
+        index.ticket.checkpoint(publish)
+    # What was read out of the earlier file is not this one's text or figures.
+    name = path.stem
+    (root.parent / "text" / (name + ".txt")).unlink(missing_ok=True)
+    shutil.rmtree(root.parent / "figures" / name, ignore_errors=True)
+
+
 def exchange_originals(directory, cache, store, list_id, revision, ticket, memory):
     database = store.workspace.path
     root = _owned_path(database.parent / "pdf")
@@ -122,6 +204,9 @@ def exchange_originals(directory, cache, store, list_id, revision, ticket, memor
         blobs = None
         conflicts = []
         pending = []
+        replacing = []
+        known = _Known(Path(cache) / directory.folder)
+        current = {item["manifest"]["sha256"] for item in remote.values()}
         for local, paper in bindings.items():
             ticket.check()
             name = _safe_name(local)
@@ -143,9 +228,35 @@ def exchange_originals(directory, cache, store, list_id, revision, ticket, memor
             if exists:
                 found = _document(path, memory)
                 if expected and found != expected:
-                    title = conn.execute("SELECT title FROM papers WHERE id=?", (local,)).fetchone()
-                    conflicts.append(title[0] if title and title[0] else local)
+                    if blobs is None:
+                        blobs = BlobStore(cache / directory.folder / "verified")
+                    replaced_here = _retired(root, path, memory) == expected
+                    # A device that never ran this code in agreement has no record;
+                    # bytes it once downloaded from Drive, and that are no paper's
+                    # original there now, can only be this paper's earlier one.
+                    replaced_there = known.has(paper, found) or (
+                        found.sha256 not in current and blobs.available(found))
+                    if replaced_here and not replaced_there:
+                        replacing.append((paper, index.members[paper], path, found, expected))
+                        if len(replacing) == 16:
+                            index.replace_many(replacing)
+                            for item_ in replacing:
+                                known.add(item_[0], item_[3])
+                            known.save()
+                            replacing.clear()
+                    elif replaced_there and not replaced_here:
+                        from paper_daily.drive_transfer_progress import report
+
+                        report("download", paper=paper)
+                        _supersede(index, root, path, blobs, item["manifest"], expected)
+                        known.add(paper, expected)
+                    else:
+                        title = conn.execute(
+                            "SELECT title FROM papers WHERE id=?", (local,)).fetchone()
+                        conflicts.append(title[0] if title and title[0] else local)
                     continue
+                if expected:
+                    known.add(paper, expected)
                 lan = getattr(directory.files, "lan_pdf", None)
                 if lan is not None:
                     from paper_daily.lan_pdf import offer_pdf
@@ -155,6 +266,8 @@ def exchange_originals(directory, cache, store, list_id, revision, ticket, memor
                     pending.append((paper, index.members[paper], path, found))
                     if len(pending) == 16:
                         index.publish_many(pending)
+                        for item_ in pending:
+                            known.add(item_[0], item_[3])
                         drive_count += len(pending)
                         originals_count(device_count, drive_count, total)
                         pending.clear()
@@ -165,10 +278,18 @@ def exchange_originals(directory, cache, store, list_id, revision, ticket, memor
 
                 report("download", paper=paper)
                 _install(index, path, blobs, item["manifest"], expected)
+                known.add(paper, expected)
                 device_count += 1
                 originals_count(device_count, drive_count, total)
         index.check()
         if pending:
             index.publish_many(pending)
+            for item_ in pending:
+                known.add(item_[0], item_[3])
             originals_count(device_count, drive_count + len(pending), total)
+        if replacing:
+            index.replace_many(replacing)
+            for item_ in replacing:
+                known.add(item_[0], item_[3])
+        known.save()
         return conflicts
