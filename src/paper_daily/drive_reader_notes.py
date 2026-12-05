@@ -265,6 +265,7 @@ def _receive_one(history, settings, conn, op, base, published):
                       mapped[0]))
         return
     key = None
+    ambiguous = False
     for candidate, body, kind, page, anchor in conn.execute(
         "SELECT id,body,kind,page,anchor FROM notes WHERE paper_id=? AND created_at=?",
         (local_paper, payload["created_at"]),
@@ -283,8 +284,10 @@ def _receive_one(history, settings, conn, op, base, published):
                          origin=op["device_id"]) == identity:
                 key = candidate
                 break
-            raise ListReviewRequired("Possible existing local note; review before joining")
+            ambiguous = True
     if key is None:
+        if ambiguous:
+            raise ListReviewRequired("Possible existing local note; review before joining")
         if op["device_id"] == store.context:
             raise ListReviewRequired("Published note is missing locally; review before restoring")
         from paper_daily.drive_transfer_progress import report

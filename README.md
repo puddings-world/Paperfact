@@ -157,6 +157,18 @@ On first download into an empty list, verified bibliography pages become readabl
 
 On a home LAN, compatible Windows and Mac builds automatically try a signed-in peer for missing chunks of indexed PDFs. Keep both apps open, allow local network access if prompted, and use the same private Drive library. The reader footer shows PDF completion by bytes. Its transfer details show the list, direction, LAN or Drive route and the most recent transferred chunk's rate. Verifying an already saved chunk does not report a transfer rate. Drive supplies the catalog, peer public keys and any missing chunks. This preview supports directly reachable private IPv4 networks. Notes and unpublished edits still travel through Drive.
 
+
+For a two-device development check, run the following on the Mac with Python 3
+and Google Drive for desktop available. Choose a private, synced output folder.
+Each snapshot records list IDs, local paper counts and recent sync error text.
+Leave the terminal open to refresh every minute, or press Ctrl+C to stop.
+On Windows, use the same script with `--device windows --database PATH_TO_PAPERS_DB`.
+Compare counts by list ID and check the observation time on each device.
+
+```sh
+python3 scripts/compare_sync_devices.py --device mac --output-dir "/path/to/private/shared/folder" --watch
+```
+
 During normal use, signed-in devices sync in the background. Between passes the indicator shows the last completed check. It also identifies waiting for settings to close, checking the Drive directory, and offline retries. During transfer it shows the active list, content type and transfer direction. Hover for the full paper title and PDF coverage on this device and Drive. Select a list in sync settings to see the most recent background PDF counts from this session. A file percentage counts verified or received chunks for the current PDF. Open sync settings to change which lists this device keeps. Manual transfers and content controls are under **Advanced settings**. Installed Windows and Apple Silicon builds automatically download and verify eligible published updates. Restart from the announcement when convenient. Install a numbered testing build once to receive later published previews for your platform through the update banner. Older unnumbered Actions builds need one manual install. Maintainers choose which validated builds to publish.
 
 If saving the automatic sync sign-in fails after list selection, choose **Retry automatic sync**. Paperfact keeps the saved selection and retries the sign-in setup without exchanging the lists again.
