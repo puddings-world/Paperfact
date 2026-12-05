@@ -94,6 +94,39 @@ def test_nightly_delivery_skips_what_was_finished_in_the_adopted_list(conn, monk
     assert _deliver_all(conn, monkeypatch)[:2] == ["old1", "new2"]
 
 
+def test_a_served_paper_the_adopted_list_does_not_hold_is_appended_to_it(conn, monkeypatch):
+    from paper_daily import lists
+
+    def held():
+        return [tuple(r) for r in conn.execute(
+            "SELECT paper_id, position, state, delivered_at FROM list_papers "
+            "WHERE list_id='ml' AND paper_id IN ('new1','old1') ORDER BY paper_id")]
+
+    monkeypatch.setattr(brief, "build_pack", lambda conn, row: None)
+    # Queued after the adoption: the list has never heard of them.
+    conn.execute("DELETE FROM list_papers WHERE paper_id IN ('new1','old1')")
+
+    # No adopted list is known: the run adds to nothing.
+    assert brief.deliver_next(conn)[0]["id"] == "new1"
+    assert held() == []
+
+    store.set_kv(conn, "lists.legacy_queue", "ml")
+    assert brief.deliver_next(conn)[0]["id"] == "old1"
+    # At the end, unopened: opening it in the list is still the reader's to do.
+    assert held() == [("old1", 104, "pending", None)]
+    assert lists.hold_served(conn, "new1") is True
+    assert held() == [("new1", 105, "pending", None), ("old1", 104, "pending", None)]
+
+    # A paper the list holds keeps its place, and a deleted list is not revived.
+    assert lists.hold_served(conn, "new2") is False
+    assert conn.execute(
+        "SELECT position FROM list_papers WHERE paper_id='new2'").fetchone()[0] == 4
+    conn.execute("DELETE FROM list_papers WHERE list_id='ml'")
+    conn.execute("DELETE FROM lists WHERE id='ml'")
+    assert lists.hold_served(conn, "new3") is False
+    assert conn.execute("SELECT COUNT(*) FROM list_papers").fetchone()[0] == 0
+
+
 def test_next_in_the_adopted_list_leaves_the_block_of_an_older_delivery(tmp_path, monkeypatch):
     import os
 

@@ -524,6 +524,32 @@ def adopt_legacy_queue() -> str | None:
         return list_id
 
 
+def hold_served(conn, paper_id: str) -> bool:
+    """Put a paper the nightly run served into the list adopted from its queue.
+
+    The queue keeps growing after the adoption: references pulled forward and newly
+    ranked papers are in no list, and the desktop only opens what a list holds, so
+    the run was recommending papers nothing could show. Appended, never moved: the
+    order of the list is the reader's.
+    """
+    list_id = get_kv(conn, "lists.legacy_queue")
+    if not list_id or not conn.execute("SELECT 1 FROM lists WHERE id=?", (list_id,)).fetchone():
+        return False
+    if conn.execute(
+        "SELECT 1 FROM list_papers WHERE list_id=? AND paper_id=?", (list_id, paper_id)
+    ).fetchone():
+        return False
+    last = conn.execute(
+        "SELECT COALESCE(MAX(position), -1) FROM list_papers WHERE list_id=?", (list_id,)
+    ).fetchone()[0]
+    conn.execute(
+        "INSERT INTO list_papers(list_id,paper_id,position,state,added_at) "
+        "VALUES (?,?,?,'pending',?)",
+        (list_id, paper_id, last + 1, now()),
+    )
+    return True
+
+
 def delete_list(list_id: str) -> None:
     """Drop a list. The papers stay -- they may be in another list or the queue."""
     with connect() as conn:

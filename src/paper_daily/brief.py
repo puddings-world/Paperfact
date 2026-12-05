@@ -411,4 +411,7 @@ def deliver_next(conn: sqlite3.Connection) -> tuple[sqlite3.Row, Path] | None:
         return None
     path = build_pack(conn, row)
     qmod.mark(conn, row["id"], "delivered")
+    from paper_daily import lists
+
+    lists.hold_served(conn, row["id"])
     return row, path

@@ -146,7 +146,10 @@ still fires every night and the run decides whether it is due, so changing the
 setting never needs the task re-registered.
 
 The run ends with `app --tonight`, which opens the paper it delivered whatever list
-the reader was left on. When that paper has no deep dive (the schedule is set to
+the reader was left on. The queue keeps growing after the desktop adopted it as the
+"ML 頂會論文" list (references pulled forward, newly ranked papers), so a delivered
+paper that list does not hold is appended to it: the desktop only opens what a list
+holds. When that paper has no deep dive (the schedule is set to
 "only on request", or it was not due), a bar above the page asks once whether to
 analyse it now: **深入分析** starts the analysis, **今晚不用** dismisses it, and
 either answer holds until the next delivery. Nothing is generated without that
