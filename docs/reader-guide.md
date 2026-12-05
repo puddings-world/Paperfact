@@ -420,8 +420,15 @@ window — navigation, ticking, pinning — stays blue or grey.
   links. A pill at the bottom right of the explanation says how many paragraphs
   can be compared, or that none can; hovering a marked paragraph says which kind
   of link it has.
-  Only the typeset view follows; the plain fallback view does not. The other AI
-  tabs (問 AI, 脈絡, 筆記) are not linked this way yet.
+  Only the typeset view follows; the plain fallback view does not.
+  **問 AI** is linked the same way: each paragraph of an answer is placed by its
+  quote, by the figure, table or section it names, or by likeness, and a page the
+  answer cites (`原文 p.8`, `第 8 頁`) is where the likeness is looked for, or the
+  place itself when the paragraph shares too little with that page. A question
+  asked about a selected passage (問這段) leads back to that selection. Scrolling
+  the answers moves the original only while 問 AI is the tab on screen. On the 100
+  stored answers of one workspace, 99 have at least one link and 47% of their
+  paragraphs have a place. 脈絡 and 筆記 are not linked this way yet.
 - **問 AI** — questions answered from the paper's own extracted text through the
   AI profile chosen in settings, including CLI, vendor APIs or local models.
   **問這一頁** in the PDF toolbar narrows that to the page on screen; a question asked

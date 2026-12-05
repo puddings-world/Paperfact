@@ -64,6 +64,53 @@ def test_a_likeness_is_marked_from_its_terms_and_not_as_the_papers_words(loaded)
     assert len(selection._linked) > 1
 
 
+def test_answers_and_the_passage_a_question_was_asked_about_lead_to_the_original(
+    loaded, monkeypatch
+):
+    reader = loaded.widget
+    selection = reader.pdf.selection
+    chosen = selection.find(0, QUOTE)
+    sent, seen = [], []
+
+    def passages(texts, pages):
+        seen.append(texts)
+        return [dict(id="chat:2/q0", kind="quote", text=QUOTE, page=1, find=QUOTE)]
+
+    monkeypatch.setattr(provenance, "passages", passages)
+    monkeypatch.setattr(reader.chat_view, "rich", True)
+    monkeypatch.setattr(reader.chat_view, "set_targets", sent.append)
+    reader._sources = {"dive:0": dict(id="dive:0", kind="section", text="x", page=None,
+                                      owner="dive")}  # fmt: skip
+    reader._chat_snapshot = {"rows": [
+        {"row": dict(id=1, role="user", body="為什麼?關於這段原文:Original experiment",
+                     page=1, anchor=json.dumps(chosen))},
+        {"row": dict(id=2, role="assistant", body="因為 ...", page=None, anchor=None)},
+        {"row": dict(id=3, role="user", body="沒選段落的問題", page=None, anchor=None)},
+        {"row": dict(id=4, role="user", body="壞掉的", page=1, anchor="{not json")},
+    ]}  # fmt: skip
+    reader._prepare_chat_sources()
+    assert reader._source_work.wait()
+    loaded.app.processEvents()
+    assert seen == [[("chat:2", "因為 ...")]]
+    assert [t["id"] for t in sent[-1]] == ["chat:1", "chat:2/q0"]
+    assert sent[-1][0]["text"] == "為什麼?"
+    # The explanation's passages are not displaced by the chat's.
+    assert set(reader._sources) == {"dive:0", "chat:1", "chat:2/q0"}
+
+    # Scrolling the chat moves the original only while the chat is the tab shown.
+    reader.tabs.setCurrentWidget(reader.dive_view)
+    reader._show_source("chat:1", tab=reader.ask_tab)
+    assert selection._linked == []
+    reader.tabs.setCurrentWidget(reader.ask_tab)
+    reader._show_source("chat:1", tab=reader.ask_tab)
+    assert linked(selection) == QUOTE
+    reader._show_source("chat:2/q0", tab=reader.ask_tab)
+    assert linked(selection) == QUOTE
+
+    reader._clear_sources()
+    assert reader._sources == {} and sent[-1] == []
+
+
 def test_following_can_be_switched_off_and_a_click_still_leads_there(loaded):
     reader = loaded.widget
     selection = reader.pdf.selection
@@ -158,14 +205,19 @@ said = []
 view.sourceVisible.connect(lambda ident: said.append(["visible", ident]))
 view.sourceClicked.connect(lambda ident: said.append(["jump", ident]))
 filler = "".join(f"<p>filler paragraph {n}</p>" for n in range(40))
+card = ("<table><tr><td>問<br>why does it work</td></tr>"
+        "<tr><td><p>card answer text here</p><p>another paragraph</p></td></tr></table>")
 body = ("<h2>1 Overview</h2><p>They write “we normalise each layer's inputs” here.</p>"
-        + filler + "<h2>3 <em>Method</em></h2><p>plain</p>" + filler)
+        + filler + "<h2>3 <em>Method</em></h2><p>plain</p>" + filler + card)
 targets = [
     {"id": "dive:0", "kind": "section", "text": "1 Overview", "page": None},
     {"id": "dive:0/q0", "kind": "quote", "text": "we normalise each layer's inputs", "page": 2},
     {"id": "close:1", "kind": "section", "text": "3 Method", "page": 4},
     {"id": "close:1/p0", "kind": "near", "text": "filler paragraph 39", "page": 5,
      "exact": False, "terms": {"filler": 1.2}},
+    {"id": "chat:1", "kind": "asked", "text": "why does it work", "page": 2, "exact": True},
+    {"id": "chat:1/p0", "kind": "near", "text": "card answer text here", "page": 2,
+     "exact": False, "terms": {"card": 1.2}},
 ]
 NOTE = "(document.getElementById('src-note') || {}).textContent || ''"
 notes = []
@@ -204,7 +256,12 @@ def finish():
 
 view.setHtml(body)
 view.set_targets(targets)
-QTimer.singleShot(2500, lambda: look(step2))
+def ready():
+    # The page loads slower on a busy machine; a fixed wait read it too early.
+    run("document.querySelectorAll('[data-src]').length",
+        lambda n: look(step2) if n else QTimer.singleShot(300, ready))
+
+QTimer.singleShot(1500, ready)
 QTimer.singleShot(20000, lambda: (print("RESULT timeout"), app.quit()))
 app.exec()
 """
@@ -237,12 +294,15 @@ def test_the_real_page_marks_its_passages_and_reports_the_one_at_the_reading_lin
         ["P", "dive:0/q0", "src-linked src-located src-active"],
         ["P", "close:1/p0", "src-linked src-located src-near"],
         ["H2", "close:1", "src-linked src-located"],
+        # In a card the rule goes beside the paragraph, not round the whole answer.
+        ["TD", "chat:1", "src-linked src-located"],
+        ["P", "chat:1/p0", "src-linked src-located src-near"],
     ]
     assert scrolled[3] == ["H2", "close:1", "src-linked src-located src-active"]
     # The page says how much of it the original can show, and when none of it can.
     assert result["notes"] == [
-        "可對照原文 3 段（1 段為相近段落）",
-        "這份講解沒有可對照原文的段落",
+        "可對照原文 5 段（2 段為相近段落）",
+        "這裡沒有可對照原文的段落",
         "",
     ]
     assert "src-active" not in scrolled[1][2] and cleared == []

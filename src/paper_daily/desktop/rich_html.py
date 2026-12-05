@@ -350,11 +350,15 @@ function tagTargets() {
       var link = main.querySelector('a[href="paperfact-highlight:' + target.index + '"]');
       tag(link && link.closest('aside,p,li,blockquote'), target);
     } else {
+      // The innermost block that carries the text: a card or a list item holds
+      // paragraphs of its own, and the rule belongs beside the paragraph.
+      var inner = 'p,li,blockquote,td';
       for (i = 0; i < blocks.length; i++) {
-        if (squashed[i].indexOf(want) >= 0 && !blocks[i].hasAttribute('data-src')) {
-          tag(blocks[i], target);
-          return;
-        }
+        if (squashed[i].indexOf(want) < 0 || blocks[i].hasAttribute('data-src')) continue;
+        var deeper = Array.prototype.some.call(blocks[i].querySelectorAll(inner), function (el) {
+          return squash(el.textContent).indexOf(want) >= 0;
+        });
+        if (!deeper) { tag(blocks[i], target); return; }
       }
     }
   });
@@ -366,7 +370,7 @@ function tagTargets() {
   note.id = 'src-note';
   note.textContent = located
     ? '可對照原文 ' + located + ' 段' + (near ? '（' + near + ' 段為相近段落）' : '')
-    : '這份講解沒有可對照原文的段落';
+    : '這裡沒有可對照原文的段落';
   note.title = '左側有色條的段落可以對照原文：捲到那裡，左邊的 PDF 會標出對應處；'
     + '點一下直接跳過去。實線是原文逐字或講解指明的圖表章節，'
     + '虛線是依用詞找出的最相近段落，不是逐字對應。';
@@ -378,6 +382,8 @@ var SOURCE_HINT = {
   highlight: '原文的重點句，點一下看原文',
   section: '原文的這一節，點一下看原文',
   pointer: '這段指到的圖、表或章節，點一下看原文',
+  page: '這段標明的頁碼，點一下翻到那一頁',
+  asked: '提問時選取的原文段落，點一下看原文',
   near: '原文中用詞最相近的段落（不是逐字對應），點一下看原文'
 };
 function setTargets(list) { TARGETS = list || []; tagTargets(); }

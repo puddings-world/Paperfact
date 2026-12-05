@@ -42,6 +42,8 @@ _POINTS_AT = {
     "algorithm": ("Algorithm",), "alg": ("Algorithm",),
 }  # fmt: skip
 _TERM = re.compile(r"[A-Za-z]{3,}|\d+\.\d+")
+# "(原文 p.8)", "(p8)", "第 8 頁": the page an answer says it read something on.
+_CITED = re.compile(r"(?<![A-Za-z0-9_])p\.\s?(\d{1,3})(?!\d)|\(p\s?(\d{1,3})\)|第\s*(\d{1,3})\s*頁")
 _BROKEN = re.compile(r"-\n(?=[a-z])")
 
 # A pointer's mark runs on from the label into the caption or the section's opening.
@@ -152,6 +154,20 @@ def _windows(pages) -> list[tuple[int, set[str]]]:
     return out
 
 
+class _Paper:
+    """A paper's pages, prepared once for every text matched against them."""
+
+    def __init__(self, pages) -> None:
+        self.pages = pages
+        self.compacted = [compact(page) for page in pages]
+        self.windows = _windows(pages)
+        count: dict[str, int] = {}
+        for _page, window in self.windows:
+            for term in window:
+                count[term] = count.get(term, 0) + 1
+        self.weight = {t: math.log(len(self.windows) / n) for t, n in count.items()}
+
+
 def _nearest(wanted: set[str], windows, weight: dict) -> tuple[int | None, dict]:
     """The page whose passage shares most of a paragraph's distinctive terms."""
     wanted = {t for t in wanted if weight.get(t, 0) > 0}
@@ -201,6 +217,60 @@ def _section_place(title: str, compacted: list[str], start: int) -> tuple[int | 
     return None, title
 
 
+def _in_text(ident: str, text: str, paper: _Paper, room: int) -> list[dict]:
+    """The quotes of one text found in the paper, then its other paragraphs' places."""
+    out: list[dict] = []
+    placed: list[str] = []
+    for number, quote in enumerate(quotes(text)):
+        needle = compact(quote)
+        where = next((i for i, page in enumerate(paper.compacted, 1) if needle in page), None)
+        if where is not None and len(placed) < room:
+            out.append(
+                dict(id=f"{ident}/q{number}", kind="quote", text=quote, page=where, find=quote)
+            )
+            placed.append(quote)
+    if not paper.windows:
+        return out
+    for number, paragraph in enumerate(paragraphs(text)):
+        shown = _shown(paragraph)
+        if not shown or any(quote in paragraph for quote in placed):
+            continue
+        told = _MATH.sub(" ", paragraph)
+        found = dict(id=f"{ident}/p{number}", text=shown, exact=True)
+        for pointer in _POINTER.finditer(told):
+            kind, digits = (pointer[1] or pointer[3]).lower(), pointer[2] or pointer[4]
+            where, printed = _pointer_place(kind, digits, paper.pages)
+            if where is not None:
+                out.append({**found, "kind": "pointer", "page": where, "find": printed})
+                break
+        else:
+            cited = [
+                int(n) for hit in _CITED.findall(told) for n in hit
+                if n and 1 <= int(n) <= len(paper.pages)
+            ]  # fmt: skip
+            # A page the text names is where to look; the passage on it is still a
+            # likeness, and without one the page itself is the place.
+            windows = [w for w in paper.windows if w[0] in cited] if cited else paper.windows
+            where, shared = _nearest(terms(told), windows, paper.weight)
+            if where is not None:
+                out.append(
+                    {**found, "kind": "near", "page": where, "terms": shared, "exact": False}
+                )
+            elif cited:
+                out.append({**found, "kind": "page", "page": cited[0]})
+    return out
+
+
+def passages(texts, pages) -> list[dict]:
+    """The places in the paper for each of `texts`, given as (id, Markdown text).
+
+    For writing that has no sections of its own, such as an answer: the same quotes,
+    pointers and likenesses as `targets`, their ids prefixed with the text's.
+    """
+    paper = _Paper(pages)
+    return [found for ident, text in texts for found in _in_text(ident, text or "", paper, 20)]
+
+
 def targets(dive: str | None, close: str | None, pages) -> list[dict]:
     """Every section of the explanation, and each quote in it found in the paper.
 
@@ -211,16 +281,12 @@ def targets(dive: str | None, close: str | None, pages) -> list[dict]:
 
     A paragraph without a quote of its own follows: kind "pointer" when it names a
     figure, table or section the paper prints, else kind "near" with the `terms` it
-    shares with the closest passage. Both carry `exact: False` when the place is
-    a judgement of likeness rather than the paper's own words.
+    shares with the closest passage, or kind "page" when all it has is a page number
+    it cites. `exact` is False when the place is a judgement of likeness rather than
+    the paper's own words.
     """
-    compacted = [compact(page) for page in pages]
-    windows = _windows(pages)
-    count: dict[str, int] = {}
-    for _page, window in windows:
-        for term in window:
-            count[term] = count.get(term, 0) + 1
-    weight = {t: math.log(len(windows) / n) for t, n in count.items()}
+    paper = _Paper(pages)
+    compacted = paper.compacted
     reached = 0
     out: list[dict] = []
     quoted = 0
@@ -233,45 +299,9 @@ def targets(dive: str | None, close: str | None, pages) -> list[dict]:
             page, printed = _section_place(title, compacted, reached)
             reached = page - 1 if page else reached
         out.append(dict(id=section["id"], kind="section", text=title, page=page, find=printed))
-        placed: list[str] = []
-        for number, quote in enumerate(quotes(section["text"])):
-            needle = compact(quote)
-            where = next((i for i, text in enumerate(compacted, 1) if needle in text), None)
-            if where is not None and quoted < MAX_QUOTES:
-                quoted += 1
-                out.append(
-                    dict(
-                        id=f"{section['id']}/q{number}",
-                        kind="quote",
-                        text=quote,
-                        page=where,
-                        find=quote,
-                    )
-                )
-                placed.append(quote)
-        if not windows:
-            continue
-        for number, paragraph in enumerate(paragraphs(section["text"])):
-            shown = _shown(paragraph)
-            if not shown or any(quote in paragraph for quote in placed):
-                continue
-            ident = f"{section['id']}/p{number}"
-            for found in _POINTER.finditer(_MATH.sub(" ", paragraph)):
-                kind, digits = (found[1] or found[3]).lower(), found[2] or found[4]
-                where, printed = _pointer_place(kind, digits, pages)
-                if where is not None:
-                    out.append(
-                        dict(id=ident, kind="pointer", text=shown, page=where, find=printed,
-                             exact=True)
-                    )  # fmt: skip
-                    break
-            else:
-                where, shared = _nearest(terms(_MATH.sub(" ", paragraph)), windows, weight)
-                if where is not None:
-                    out.append(
-                        dict(id=ident, kind="near", text=shown, page=where, terms=shared,
-                             exact=False)
-                    )  # fmt: skip
+        found = _in_text(section["id"], section["text"], paper, MAX_QUOTES - quoted)
+        quoted += sum(target["kind"] == "quote" for target in found)
+        out.extend(found)
     return out
 
 

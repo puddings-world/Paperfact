@@ -501,7 +501,14 @@ class ReaderPreparation(QObject):
                     return allowed
 
                 if "chat" in request.targets:
-                    reader.chat_view.setHtml(publication.html, at_end=True, current=current)
+
+                    def chat_current():
+                        if not current():
+                            return False
+                        QTimer.singleShot(0, reader._prepare_chat_sources)
+                        return True
+
+                    reader.chat_view.setHtml(publication.html, at_end=True, current=chat_current)
                 if "dive" in request.targets:
 
                     def dive_current():

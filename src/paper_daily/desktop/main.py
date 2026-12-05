@@ -57,6 +57,7 @@ from PySide6.QtWidgets import (
 
 from paper_daily import (
     claims,
+    host_requests,
     llm,
     pdf_highlights,
     pocket,
@@ -1173,6 +1174,10 @@ class ReaderPage(ManagedDocumentReader, QWidget):
             if self._qa_current() and self._qa_epoch == self._qa_submitted_epoch else None
         )
         self.chat_view.anchorClicked.connect(self._note_action)
+        self.chat_view.sourceVisible.connect(
+            lambda ident: self._show_source(ident, tab=self.ask_tab))
+        self.chat_view.sourceClicked.connect(
+            lambda ident: self._show_source(ident, asked=True, tab=self.ask_tab))
         al.addWidget(self.chat_view, 1)
         # A passage chosen with 問這段 waits here until a question is typed for it,
         # so the question is the reader's and not a fixed "explain this".
@@ -1734,6 +1739,7 @@ class ReaderPage(ManagedDocumentReader, QWidget):
                 selection.set_highlights(marks)
             QTimer.singleShot(0, self.reading_positions.bind)
             QTimer.singleShot(0, self._prepare_sources)
+            QTimer.singleShot(0, self._prepare_chat_sources)
             self._mark_status(marks, selection.hidden_layers)
         except (OSError, sqlite3.Error, ValueError) as exc:
             self.highlight_status.setText(f"螢光標記無法載入：{exc}")
@@ -1856,7 +1862,9 @@ class ReaderPage(ManagedDocumentReader, QWidget):
                 "寫好會自動出現在這裡，不用做什麼。在此之前可以先讀左邊的原文，"
                 "或到「問 AI」分頁提問。"
             )
-        elif self.win.host_waiting(self.paper.id):
+        # Asked of the queue itself: the reader also runs in windows that are not
+        # the main one and have no hand-over of their own.
+        elif host_requests.open_features(self.paper.id):
             from paper_daily.desktop.host_handoff import SENTENCE
 
             parts.append(
@@ -1883,7 +1891,9 @@ class ReaderPage(ManagedDocumentReader, QWidget):
         self._sources = {}
         self._source_anchors = {}
         self._source_work.cancel("sources")
+        self._source_work.cancel("chat-sources")
         self.dive_view.set_targets([])
+        self.chat_view.set_targets([])
         selection = getattr(self.pdf, "selection", None)
         if selection is not None:
             selection.show_linked(None)
@@ -1930,17 +1940,65 @@ class ReaderPage(ManagedDocumentReader, QWidget):
                      text=item.get("text") or "", page=item.get("page"))
                 for index, item in enumerate(marked)
             ]
-            self._sources = {target["id"]: target for target in found}
-            self._source_anchors = {}
+            self._put_sources("dive", found)
             self.dive_view.set_targets(found)
 
         self._source_work.run("sources", work, apply)
+
+    def _put_sources(self, owner: str, found: list[dict]) -> None:
+        """Replace one view's passages; the other view's stay as they are."""
+        kept = {k: v for k, v in self._sources.items() if v.get("owner") != owner}
+        self._sources = {**kept, **{t["id"]: {**t, "owner": owner} for t in found}}
+        self._source_anchors = {}
+
+    def _prepare_chat_sources(self) -> None:
+        """Answers are matched to the original like the explanation; a question asked
+        about a selected passage leads back to that selection."""
+        snapshot = getattr(self, "_chat_snapshot", None)
+        if not self.paper or not self.chat_view.rich or not snapshot:
+            return
+        path, fingerprint = self._source_path(), self._pdf_fingerprint
+        if path is None or not fingerprint:
+            return
+        paper_id = self.paper.id
+        asked, texts = [], []
+        for item in snapshot["rows"]:
+            row = item["row"]
+            ident = f"chat:{row['id']}"
+            if row["role"] != "user":
+                texts.append((ident, row["body"] or ""))
+                continue
+            shown = (row["body"] or "").partition(PASSAGE_MARK)[0].strip()[:60]
+            try:
+                anchor = json.loads(row["anchor"]) if row["anchor"] else None
+            except ValueError:
+                anchor = None
+            if shown and isinstance(anchor, dict) and {"p0", "o0", "p1", "o1"} <= anchor.keys():
+                asked.append(dict(id=ident, kind="asked", text=shown, exact=True,
+                                  page=anchor["p0"] + 1, anchor=anchor))
+
+        def work():
+            from paper_daily import pdf_text, provenance
+
+            return provenance.passages(texts, pdf_text.pages(path))
+
+        def apply(found) -> None:
+            if (not self.paper or self.paper.id != paper_id
+                    or self._pdf_fingerprint != fingerprint):
+                return
+            found = asked + list(found)
+            self._put_sources("chat", found)
+            self.chat_view.set_targets(found)
+
+        self._source_work.run("chat-sources", work, apply)
 
     def _source_anchor(self, ident: str) -> dict | None:
         target = self._sources.get(ident)
         selection = getattr(self.pdf, "selection", None)
         if not target or selection is None or type(target.get("page")) is not int:
             return None
+        if target.get("anchor"):
+            return target["anchor"]
         if ident not in self._source_anchors:
             from paper_daily import provenance
 
@@ -1954,14 +2012,15 @@ class ReaderPage(ManagedDocumentReader, QWidget):
             self._source_anchors[ident] = found
         return self._source_anchors[ident]
 
-    def _show_source(self, ident: str, *, asked: bool = False) -> None:
+    def _show_source(self, ident: str, *, asked: bool = False, tab=None) -> None:
         """Show beside the page the passage the explanation is at. `asked` is a
-        click on the paragraph, which follows even when following is switched off."""
+        click on the paragraph, which follows even when following is switched off.
+        `tab` is the tab the report came from, the explanation's unless said."""
         selection = getattr(self.pdf, "selection", None)
         if selection is None or not self.pdf.isVisible():
             return
         if not asked and (not self.follow_source.isChecked()
-                          or self.tabs.currentWidget() is not self.dive_view):
+                          or self.tabs.currentWidget() is not (tab or self.dive_view)):
             return
         target = self._sources.get(ident)
         if not target or not loaded_document_valid(self):

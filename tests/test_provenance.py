@@ -151,3 +151,25 @@ def test_the_mark_for_a_likeness_covers_the_shared_terms_and_a_pointer_runs_into
     assert longer["o1"] - short["o1"] == 5
     # It stops at the page's last word.
     assert provenance.anchor(caption, "Table 2:", more=50)["o1"] == caption[-1].order
+
+
+def test_an_answer_is_placed_like_the_explanation_and_by_the_page_it_cites():
+    answer = (
+        "作者說 “messages compose along the chain”,這是重點。\n\n"
+        "Diffusion policies 換 backbone 後 PickCube、PlugCharger 的 success 提高(原文 p.3)。\n\n"
+        "這個結論我沒有把握(原文 p.5)。\n\n"
+        "Rodrigues operator 的 learnable kernels 乘上 cosine 與 sine(原文 p.6)。\n\n"
+        "頁碼寫錯的不算(p.99)。\n"
+    )
+    found = {t["id"]: t for t in provenance.passages([("chat:7", answer), ("chat:9", "")], PAPER)}
+    assert (found["chat:7/q0"]["kind"], found["chat:7/q0"]["page"]) == ("quote", 2)
+    # The cited page is where the likeness is looked for ...
+    assert (found["chat:7/p1"]["kind"], found["chat:7/p1"]["page"]) == ("near", 3)
+    # ... and is itself the place when the paragraph shares too little with it,
+    assert found["chat:7/p2"] == dict(
+        id="chat:7/p2", kind="page", page=5, exact=True, text=found["chat:7/p2"]["text"]
+    )
+    # even when another page has the paragraph's words: the answer said where it read.
+    assert (found["chat:7/p3"]["kind"], found["chat:7/p3"]["page"]) == ("page", 6)
+    assert set(found) == {"chat:7/q0", "chat:7/p1", "chat:7/p2", "chat:7/p3"}
+    assert provenance.passages([("chat:7", answer)], []) == []
