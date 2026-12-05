@@ -38,3 +38,25 @@ def test_the_row_link_is_the_papers_own_page_never_a_search():
     assert paper_links.main_link(paper()) is None
     assert paper_links.main_link(paper(pdf_url="https://a.org/x.pdf")) == (
         "原文 PDF 來源", "https://a.org/x.pdf")
+
+
+def test_a_pmlr_paper_with_supplementary_material_links_it_beside_its_pdf():
+    def labelled(found):
+        return {label: url for label, url in found}
+
+    paper_pdf = "http://proceedings.mlr.press/v70/arjovsky17a/arjovsky17a.pdf"
+    supplement = "http://proceedings.mlr.press/v70/arjovsky17a/arjovsky17a-supp.pdf"
+    repaired = labelled(paper_links.links(paper(id="ICML:2017:arjovsky17a", pdf_url=paper_pdf)))
+    assert (repaired["原文 PDF 來源"], repaired["補充材料"]) == (paper_pdf, supplement)
+    # A device whose stored link is still the supplement's shows the same two.
+    stale = labelled(paper_links.links(paper(id="ICML:2017:arjovsky17a", pdf_url=supplement)))
+    assert stale == repaired
+    # The 2015-2016 volumes keep both files flat in the volume.
+    early = labelled(paper_links.links(paper(
+        id="ICML:2015:ioffe15", pdf_url="http://proceedings.mlr.press/v37/ioffe15.pdf")))
+    assert early["補充材料"] == "http://proceedings.mlr.press/v37/ioffe15-supp.pdf"
+    # A paper the proceedings list no supplement for, or one with no identity, gets none.
+    for other in (paper(id="ICML:2017:nosuchpaper17a", pdf_url=paper_pdf),
+                  paper(pdf_url=paper_pdf),
+                  paper(id="ICML:2017:arjovsky17a", pdf_url="https://arxiv.org/pdf/1701.07875")):
+        assert "補充材料" not in labelled(paper_links.links(other))

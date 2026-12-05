@@ -177,7 +177,9 @@ queue one the nightly job handed you is tagged 已送出.
 **Its pages on the web.** A venue tag ending in ↗ opens the paper's own page in the
 browser (the publisher via DOI, OpenReview, the conference site, arXiv, or where the
 PDF came from); right-click → 開啟網頁 lists every known page plus a Google Scholar
-search by title. The reader shows the same links under the title.
+search by title. The reader shows the same links under the title. An ICML 2015–2021
+paper whose proceedings page has supplementary material also gets a 補充材料 link to
+it; the supplement is opened on the web, not downloaded or synchronized.
 
 **Ticking rows.** The box at the left of every row ticks it, and the bar above the
 list acts on everything ticked on screen: 全選, 清除勾選, 置頂 / 取消置頂, 標記已讀 /

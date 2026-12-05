@@ -81,6 +81,31 @@ def paper_pdf(url: str | None) -> str | None:
     return url
 
 
+_SUPPLEMENTED = None
+
+
+def supplement_pdf(paper_id, url) -> str | None:
+    """Where a paper's supplementary material is, for the papers that have one.
+
+    Which ICML 2015-2021 papers do is a fixed fact of those proceedings, kept in
+    pmlr_supplements.txt (a year, then its papers, per line): the stored link is the
+    paper's on a repaired device and the supplement's on one that has not been.
+    """
+    global _SUPPLEMENTED
+    if _SUPPLEMENTED is None:
+        from pathlib import Path
+
+        lines = Path(__file__).with_name("pmlr_supplements.txt").read_text("ascii").splitlines()
+        _SUPPLEMENTED = {
+            f"ICML:{year}:{slug}" for year, *slugs in map(str.split, lines) for slug in slugs
+        }
+    own = paper_pdf(url)
+    if (paper_id in _SUPPLEMENTED and isinstance(own, str)
+            and "proceedings.mlr.press/" in own and own.endswith(".pdf")):
+        return own[:-len(".pdf")] + _SUPPLEMENT
+    return None
+
+
 def crawl_year(year: int) -> list[dict[str, Any]]:
     vol = volume_for_year(year)
     if not vol:

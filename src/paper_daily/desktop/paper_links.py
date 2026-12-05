@@ -39,7 +39,8 @@ def site_name(url: str) -> str:
 
 def links(paper, *, search=True) -> list[tuple[str, str]]:
     """(label, url), most useful first: the paper's page, arXiv, where its PDF came from,
-    then a Google Scholar search by title for anything not found."""
+    its supplementary material, then a Google Scholar search by title for anything not
+    found."""
     out: list[tuple[str, str]] = []
 
     def add(label, url):
@@ -52,9 +53,16 @@ def links(paper, *, search=True) -> list[tuple[str, str]]:
     arxiv = getattr(paper, "arxiv_id", None)
     if isinstance(arxiv, str) and arxiv.strip():
         add(f"arXiv {arxiv.strip()}", f"https://arxiv.org/abs/{quote(arxiv.strip(), safe='./')}")
-    pdf = web_url(getattr(paper, "pdf_url", None))
+    from paper_daily.sources import pmlr
+
+    stored = getattr(paper, "pdf_url", None)
+    # A stored link may still be the supplement's (see pmlr.paper_pdf).
+    pdf = web_url(pmlr.paper_pdf(stored) if isinstance(stored, str) else stored)
     if pdf:
         add("原文 PDF 來源", pdf)
+    supplement = web_url(pmlr.supplement_pdf(getattr(paper, "id", None), stored))
+    if supplement:
+        add("補充材料", supplement)
     title = getattr(paper, "title", None)
     if search and isinstance(title, str) and title.strip():
         add("Google Scholar 搜尋",
